@@ -1,8 +1,8 @@
+import { isAppOrigin } from '../_shared/origin.ts'
 import { authorize, quotaMessage } from '../_shared/quota.ts'
 import sanitizeHtml from 'npm:sanitize-html@2.18.2'
 import { collect, fetchDocument, ImportError, importUrl, maxBytes, requestTimeout } from './fetch-document.ts'
 
-const allowedOrigins = new Set((Deno.env.get('IMPORT_ONLINE_ALLOWED_ORIGINS') ?? '').split(',').map(value => value.trim()).filter(Boolean))
 let active = 0
 
 export function cleanHtml(bytes: Uint8Array) {
@@ -25,7 +25,7 @@ export async function handleImport(request: Request) {
   const errorResponse = (status: number, error: string) =>
     Response.json({ error }, { status, headers })
 
-  if (!allowedOrigins.has(origin)) return errorResponse(403, 'This app origin is not allowed.')
+  if (!isAppOrigin(origin, Deno.env.get('IMPORT_ONLINE_ALLOWED_ORIGINS'), Deno.env.get('SUPABASE_URL'))) return errorResponse(403, 'This app origin is not allowed.')
   headers.set('Access-Control-Allow-Origin', origin)
   headers.set('Access-Control-Allow-Methods', 'POST, OPTIONS')
   headers.set('Access-Control-Allow-Headers', 'apikey, authorization, content-type')

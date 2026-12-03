@@ -1,8 +1,8 @@
+import { isAppOrigin } from '../_shared/origin.ts'
 import { authenticate, quotaMessage, takeQuota } from '../_shared/quota.ts'
 import { readSSE } from '../_shared/sse.ts'
 import { sentences, speakable } from '../_shared/spoken.ts'
 
-const origins = new Set((Deno.env.get('ZIKREAD_ALLOWED_ORIGINS') ?? '').split(',').map(origin => origin.trim()))
 const key = Deno.env.get('TEACHER_LLM_API_KEY')
 const llmEndpoint = Deno.env.get('TEACHER_LLM_ENDPOINT') ?? 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions'
 const model = Deno.env.get('TEACHER_LLM_MODEL') ?? 'gemini-2.5-flash'
@@ -65,7 +65,7 @@ async function synthesize(text: string, signal: AbortSignal) {
 Deno.serve(async request => {
   const headers = new Headers({ 'Cache-Control': 'no-store', Vary: 'Origin' })
   const origin = request.headers.get('Origin') ?? ''
-  if (!origin || !origins.has(origin)) return new Response(null, { status: 403, headers })
+  if (!isAppOrigin(origin, Deno.env.get('ZIKREAD_ALLOWED_ORIGINS'), Deno.env.get('SUPABASE_URL'))) return new Response(null, { status: 403, headers })
   headers.set('Access-Control-Allow-Origin', origin)
   headers.set('Access-Control-Allow-Headers', 'authorization, apikey, content-type')
   headers.set('Access-Control-Allow-Methods', 'POST, OPTIONS')
