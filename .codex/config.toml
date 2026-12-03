@@ -1,0 +1,17 @@
+[mcp_servers.context7]
+url = "https://mcp.context7.com/mcp"
+
+[mcp_servers.playwright]
+command = "npm"
+args = ["exec", "--no", "--", "playwright-mcp", "--browser", "chromium", "--headless", "--isolated"]
+
+[mcp_servers.shadcn]
+command = "npm"
+args = ["exec", "--no", "--", "shadcn", "mcp"]
+
+[mcp_servers.supabase]
+url = "https://mcp.supabase.com/mcp?read_only=true"
+
+[mcp_servers.sequential-thinking]
+command = "npm"
+args = ["exec", "--no", "--", "mcp-server-sequential-thinking"]

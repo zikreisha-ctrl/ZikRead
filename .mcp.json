@@ -1,0 +1,44 @@
+{
+  "mcpServers": {
+    "context7": {
+      "type": "http",
+      "url": "https://mcp.context7.com/mcp"
+    },
+    "playwright": {
+      "command": "npm",
+      "args": [
+        "exec",
+        "--no",
+        "--",
+        "playwright-mcp",
+        "--browser",
+        "chromium",
+        "--headless",
+        "--isolated"
+      ]
+    },
+    "shadcn": {
+      "command": "npm",
+      "args": [
+        "exec",
+        "--no",
+        "--",
+        "shadcn",
+        "mcp"
+      ]
+    },
+    "supabase": {
+      "type": "http",
+      "url": "https://mcp.supabase.com/mcp?read_only=true"
+    },
+    "sequential-thinking": {
+      "command": "npm",
+      "args": [
+        "exec",
+        "--no",
+        "--",
+        "mcp-server-sequential-thinking"
+      ]
+    }
+  }
+}

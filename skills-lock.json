@@ -1,0 +1,19 @@
+{
+  "skills": {
+    "tiptap": {
+      "commit": "8761052823e614c62a789b5fd40321c816e95b7e",
+      "computedHash": "75e80435dd1ff884dc0c7d20f06d593da95b10f836638631e7dc77b926905da3",
+      "skillPath": ".agents/skills/tiptap/SKILL.md",
+      "source": "ueberdosis/tiptap",
+      "sourceType": "github"
+    },
+    "web-design-guidelines": {
+      "commit": "5a37a6329fbad3666c3207392a6a7c0110e92efb",
+      "computedHash": "5994e4cfd86144903d2ba750f862b9e36af15e3297aac983679e347b99f6cb71",
+      "skillPath": "skills/web-design-guidelines/SKILL.md",
+      "source": "vercel-labs/agent-skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}
