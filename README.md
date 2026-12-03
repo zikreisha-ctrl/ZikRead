@@ -62,3 +62,24 @@ npm run supabase -- stop
 The FSRS command fetches the [official reference bundle](https://open-spaced-repetition.github.io/ts-fsrs/llms-full.txt) into `.cache/docs/`. Use `docs:library` for live Context7 queries about ts-fsrs, Tiptap, pdf.js, Dexie, Yjs, or RBush. This command accepts an optional `CONTEXT7_API_KEY` environment variable for higher limits.
 
 GitHub Actions fetches the FSRS reference and runs both browser profiles on every push and pull request. The database job starts a disposable database, reapplies local migrations, runs the SQL linter and security advisors, and runs pgTAP tests. `test:db` resets the local database. The initial pgTAP check enforces RLS on tables in the configured exposed schemas. Add policy behavior tests with each protected feature.
+
+## Active recall
+
+Open **SRS Cards** to create a course deck or subdeck and add Basic, Basic + Reversed, Cloze Deletion, or Image Occlusion cards. A parent deck includes its subdecks in the review queue. Daily limits apply to New and Review cards, and reset at local midnight. Set learning and relearning steps with values such as `1m 10m`. Leave a steps field empty to let FSRS determine the intervals. Ratings can be entered with **1–4** after revealing the answer. **Ctrl+Z** or **Cmd+Z** undoes the latest review in the selected deck.
+
+The app stores FSRS-7 schedules and review events in IndexedDB. Undo restores the previous schedules and appends an undo event to `srs_review_logs`. Retention uses recall on scheduled Review cards, with **Hard**, **Good**, and **Easy** counted as successful recalls. Existing document captures keep their original due date. Their previous two-button ratings lack the history needed to initialize FSRS memory, so captured cards start in the New state.
+
+### Deck files
+
+Import and export work on the selected deck. The exchange contains card content. Schedules, settings, and review history stay on the device.
+
+- JSON accepts an array of cards or an object with `version: 1` and a `cards` array.
+- CSV uses the header `type,title,front,back,media,alt,masks`. A basic import needs only the `front` column. Quote fields containing commas, double quotes, or newlines.
+- Supported types are `basic`, `reversed`, `cloze`, and `occlusion`. Cloze prompts use `{{c1::answer::hint}}`, with one card per cloze number. Masks are arrays of `{x, y, width, height}` in normalized image coordinates.
+- Media ZIPs put `deck.json` or `deck.csv` at the root and images under `media/`. The `media` column or property references a file such as `media/diagram.png`. Choose ZIP when exporting a deck with images.
+
+### Speech memorizer
+
+Open **Memorize** to group passages by course and topic, study them, and start a blank-screen test. The default browser speech input uses the browser’s recognition service. **Offline Whisper** downloads and caches the English Whisper Tiny model on first use, then transcribes locally in a worker. **Type transcript** is available when microphone access or speech recognition is unavailable.
+
+Verbatim scores use a word alignment with filler, number, punctuation, and minor transcription normalization. Concept Recall checks local keywords and alternate phrasings. For a specific rubric, enter one concept per line and use `|` between accepted phrasings. A full passage score can be logged to its course deck. Retries of missed sections keep the full passage score available.

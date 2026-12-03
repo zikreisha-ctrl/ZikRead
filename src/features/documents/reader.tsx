@@ -132,7 +132,8 @@ export function DocumentReader({ record, close }: { record: DocumentRecord; clos
       const bitmap = reader.current?.querySelector<HTMLCanvasElement>('[data-surface="' + region.page + '"] canvas.doc-bitmap')
       captured = await captureRegion(record, region, bitmap ?? undefined)
       const option = destination === 'srs' ? 'SRS card created.' : 'Saved to Memorize.'
-      await db.study_items.add({
+      const { saveDocumentCapture } = await import('@/features/recall/store')
+      await saveDocumentCapture({
         id: newId(), destination, source: captured, title: record.title,
         answer: destination === 'srs' ? record.answerScheme ?? '' : '',
         dueAt: Date.now(), intervalDays: 0,

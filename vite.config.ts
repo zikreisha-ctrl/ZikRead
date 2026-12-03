@@ -10,6 +10,10 @@ export default defineConfig({
     react(),
     tailwind(),
     viteStaticCopy({ targets: [
+      ...['mjs', 'wasm'].map(ext => ({
+        src: 'node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.' + ext,
+        dest: 'document-assets/whisper', rename: { stripBase: true as const },
+      })),
       ...['cmaps', 'standard_fonts', 'wasm', 'iccs'].map(folder => ({
         src: 'node_modules/pdfjs-dist/' + folder + '/*', dest: 'document-assets/pdf/' + folder, rename: { stripBase: true as const },
       })),
@@ -25,7 +29,7 @@ export default defineConfig({
       generateBundle: {
         order: 'post',
         handler(_options, bundle) {
-          const assets = Object.keys(bundle).filter(name => /^(?:index\.html|assets\/)/.test(name))
+          const assets = Object.keys(bundle).filter(name => /^(?:index\.html|assets\/)/.test(name) && !name.startsWith('assets/ort-wasm-'))
           const hash = createHash('sha256').update(assets.join('\n'))
           const html = bundle['index.html']
           if (html?.type === 'asset') hash.update(html.source)
@@ -68,6 +72,7 @@ self.addEventListener('fetch', event => {
       },
     },
   ],
+  worker: { format: 'es' },
   build: {
     rollupOptions: { output: { manualChunks(id) {
       if (id.includes('/node_modules/dexie/')) return 'dexie'

@@ -4,6 +4,7 @@ import type {
 } from '@/types/domain'
 import type { Annotation, DocumentRecord, PageOcr, StudyItem } from '@/features/documents/model'
 import { DEFAULT_SCALE } from '@/lib/grades'
+import type { Deck, Passage, RecallCard, RecallEvent, RecallNote } from '@/features/recall/model'
 
 export class ZikReadDatabase extends Dexie {
   academic_years!: Table<AcademicYear, string>
@@ -20,6 +21,12 @@ export class ZikReadDatabase extends Dexie {
   page_ocr!: Table<PageOcr, [string, number]>
   page_speeds!: Table<{ docId: string; page: number; speed: number }, [string, number]>
   study_items!: Table<StudyItem, string>
+
+  srs_decks!: Table<Deck, string>
+  srs_notes!: Table<RecallNote, string>
+  srs_cards!: Table<RecallCard, string>
+  srs_review_logs!: Table<RecallEvent, string>
+  memorize_passages!: Table<Passage, string>
 
   constructor(name = 'zikread') {
     super(name)
@@ -40,6 +47,21 @@ export class ZikReadDatabase extends Dexie {
       page_speeds: '[docId+page]',
       study_items: 'id, destination, dueAt',
     })
+    this.version(3).stores({
+      srs_decks: 'id, courseId, parentId',
+      srs_notes: 'id, deckId',
+      srs_cards: 'id, deckId, noteId',
+      srs_review_logs: 'id, deckId, cardId, at',
+      memorize_passages: 'id, courseId',
+    }).upgrade(tx => Dexie.waitFor(
+      Promise.all([import('@/features/recall/store'), import('@/features/recall/scheduler')])
+        .then(async ([store, scheduler]) => {
+          const engine = await scheduler.schedulerFor(scheduler.defaultSettings)
+          return () => store.migrateCaptures(tx, engine)
+        }),
+    ).then(migrate => migrate()))
+    this.srs_review_logs.hook('updating', () => { throw new Error('Review logs are append-only.') })
+    this.srs_review_logs.hook('deleting', () => { throw new Error('Review logs are append-only.') })
     this.on('populate', () => this.grade_scales.add({ id: 'university', bands: DEFAULT_SCALE }))
   }
 
@@ -75,7 +97,8 @@ export class ZikReadDatabase extends Dexie {
   async deleteAcademicContext(kind: 'year' | 'semester' | 'course', id: string) {
     return this.transaction('rw', [
       this.academic_years, this.semesters, this.courses, this.assessments,
-      this.assignments, this.timetable_entries, this.pomodoro_sessions,
+      this.assignments, this.timetable_entries, this.pomodoro_sessions, this.srs_decks,
+      this.srs_notes, this.srs_cards, this.memorize_passages,
     ], async () => {
       const semesterIds = kind === 'year'
         ? await this.semesters.where('yearId').equals(id).primaryKeys()
@@ -88,6 +111,11 @@ export class ZikReadDatabase extends Dexie {
         this.timetable_entries.where('courseId').anyOf(courseIds).delete(),
         this.pomodoro_sessions.where('courseId').anyOf(courseIds).delete(),
       ])
+      const deckIds = await this.srs_decks.where('courseId').anyOf(courseIds).primaryKeys()
+      await this.srs_notes.where('deckId').anyOf(deckIds).delete()
+      await this.srs_cards.where('deckId').anyOf(deckIds).delete()
+      await this.srs_decks.bulkDelete(deckIds)
+      await this.memorize_passages.where('courseId').anyOf(courseIds).delete()
       await this.courses.bulkDelete(courseIds)
       await this.semesters.bulkDelete(semesterIds)
       if (kind === 'year') await this.academic_years.delete(id)

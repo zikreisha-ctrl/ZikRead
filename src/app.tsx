@@ -18,7 +18,8 @@ import { MiniTimer, Pomodoro } from '@/features/pomodoro'
 import { watchTimer } from '@/features/pomodoro-store'
 
 const DocumentLibrary = lazy(() => import('@/features/documents/library').then(module => ({ default: module.DocumentLibrary })))
-const StudyLibrary = lazy(() => import('@/features/documents/study').then(module => ({ default: module.StudyLibrary })))
+const DeckLibrary = lazy(() => import('@/features/recall/decks').then(module => ({ default: module.DeckLibrary })))
+const MemorizeLibrary = lazy(() => import('@/features/recall/memorize').then(module => ({ default: module.MemorizeLibrary })))
 
 const navigation = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
@@ -232,8 +233,8 @@ function WorkspaceApp({ data }: { data: Workspace }) {
           <Suspense fallback={<p role="status">Loading…</p>}>
             {current === 'notebooks' && <DocumentLibrary key="notebook" docKind="notebook" />}
             {current === 'exercises' && <DocumentLibrary key="exercise" docKind="exercise" />}
-            {current === 'srs' && <StudyLibrary key="srs" destination="srs" />}
-            {current === 'memorize' && <StudyLibrary key="memorize" destination="memorize" />}
+            {current === 'srs' && <DeckLibrary data={data} initialCourse={course?.id ?? courses[0]?.id} />}
+            {current === 'memorize' && <MemorizeLibrary data={data} initialCourse={course?.id ?? courses[0]?.id} />}
           </Suspense>
           {current === 'focus' && <Pomodoro courses={data.courses} sessions={data.sessions} />}
         </>}
