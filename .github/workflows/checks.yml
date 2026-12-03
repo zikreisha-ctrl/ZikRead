@@ -21,6 +21,7 @@ jobs:
       - run: npm ci
       - run: npm run docs:fsrs
       - run: npx --no playwright install --with-deps chromium
+      - run: npm test
       - run: npm run test:browser
       - if: failure()
         uses: actions/upload-artifact@v6

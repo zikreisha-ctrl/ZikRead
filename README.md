@@ -1,10 +1,21 @@
-# Study app tooling
+# ZikRead
 
-Agent tools and continuous checks for a study app. The initial browser test exercises a fixture on desktop and mobile Chromium. App flows, migrations, and Edge Functions can be added as the app is built.
+ZikRead is an offline-first study workspace. Phase 1 includes academic context and courses, weighted grades and final-exam targets, a CGPA simulator, a weekly timetable, assignments, and a Pomodoro timer.
+
+```sh
+npm ci
+npm run dev
+npm test
+npm run test:browser
+```
+
+The workspace starts empty. Select **Load example semester** to try the features with sample data. Records are saved in IndexedDB on the current browser. Build and serve the production app with `npm run build` and `npm run preview` to test offline reloads after the first successful visit. The Pomodoro uses elapsed wall-clock time and records a finished session when the app is open or next opened.
+
+The grade simulator holds graded assessments fixed. For multiple pending finals in a course, it applies the same what-if percentage to each. Auto-Solve minimizes the sum of required final percentages across the selected semester’s courses while meeting the cumulative target with credit-weighted grades. Unmarked coursework contributes zero to grade targets until a mark is entered, while the maximum possible course total includes the available unmarked coursework points.
 
 ## Setup
 
-Requires Node.js 24 and Docker.
+Requires Node.js 24. The existing Supabase checks use Docker.
 
 ```sh
 npm ci
