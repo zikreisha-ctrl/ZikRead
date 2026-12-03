@@ -1,6 +1,6 @@
 import { env, pipeline, type AutomaticSpeechRecognitionPipeline, type ProgressInfo } from '@huggingface/transformers'
 
-const assets = new URL('/document-assets/whisper/', self.location.origin).href
+const assets = new URL(import.meta.env.BASE_URL + 'document-assets/whisper/', self.location.origin).href
 env.allowLocalModels = false
 env.useBrowserCache = true
 env.backends.onnx.wasm!.numThreads = 1

@@ -450,7 +450,8 @@
   },
 
   "functions": {
-    "import-online": { "verify_jwt": false }
+    "import-online": { "verify_jwt": false },
+    "teacher-audio": { "verify_jwt": false }
   },
 
   "edge_runtime": {
