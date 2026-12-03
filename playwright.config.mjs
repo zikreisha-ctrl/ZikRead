@@ -9,6 +9,10 @@ export default defineConfig({
   webServer: {
     command: 'npm run build && npm run preview -- --host 127.0.0.1 --port 4173 --strictPort',
     url: baseURL,
+    env: {
+      VITE_SUPABASE_URL: 'http://127.0.0.1:4173/test-supabase',
+      VITE_SUPABASE_PUBLISHABLE_KEY: 'playwright-fixture-key',
+    },
     timeout: 60_000,
     reuseExistingServer: !process.env.CI,
   },

@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useState, type CSSProperties } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import {
-  BookOpen, Brain, CalendarDays, FileQuestion, Layers3, ChevronRight, ClipboardList, Database, GraduationCap, LayoutDashboard, Menu, Moon, PanelLeftClose,
+  BookOpen, Brain, CalendarDays, Cloud, FileQuestion, Layers3, ChevronRight, ClipboardList, Database, GraduationCap, LayoutDashboard, Menu, Moon, PanelLeftClose,
   PanelLeftOpen, Plus, Search, Settings2, Sun, Target, Timer, Trash2, WifiOff,
 } from 'lucide-react'
 import { db, newId, type Workspace } from '@/db/dexie'
@@ -15,6 +15,9 @@ import { CourseGrades, GradeScaleModal, Simulator } from '@/features/grades'
 import { Overview } from '@/features/overview'
 import { Assignments, Timetable } from '@/features/planner'
 import { MiniTimer, Pomodoro } from '@/features/pomodoro'
+import { SyncSettings, watchSync } from '@/features/sync/settings'
+import { CollaborativeNotes } from '@/features/sync/notes'
+import '@/features/teacher/teacher.css'
 import { watchTimer } from '@/features/pomodoro-store'
 
 const DocumentLibrary = lazy(() => import('@/features/documents/library').then(module => ({ default: module.DocumentLibrary })))
@@ -35,7 +38,7 @@ const navigation = [
 type View = typeof navigation[number]['id'] | 'course'
 type Context = { yearId?: string; semesterId?: string; courseId?: string }
 type ContextKind = 'year' | 'semester' | 'course'
-type DialogState = ContextKind | 'editCourse' | 'search' | 'scale' | 'example' | null
+type DialogState = ContextKind | 'editCourse' | 'search' | 'scale' | 'settings' | 'notes' | 'example' | null
 
 function readContext(): Context {
   try { return JSON.parse(localStorage.getItem('zikread-context') ?? '{}') as Context } catch { return {} }
@@ -52,7 +55,9 @@ export function App() {
   const [storageError, setStorageError] = useState('')
   useEffect(() => {
     void db.open().catch(() => setStorageError('Local storage is unavailable. Open this app in a browser that allows IndexedDB.'))
-    return watchTimer()
+    const stopTimer = watchTimer()
+    const stopSync = watchSync()
+    return () => { stopTimer(); stopSync?.() }
   }, [])
   if (storageError) return <main className="loading"><Notice>{storageError}</Notice></main>
   return data ? <WorkspaceApp data={data} /> : <main className="loading"><BookOpen aria-hidden="true" />Loading your workspace…</main>
@@ -179,6 +184,9 @@ function WorkspaceApp({ data }: { data: Workspace }) {
         </div>}
       </div>}
       <div className="sidebar-bottom">
+        <button type="button" className="nav-item" aria-label="Settings" title="Settings" onClick={() => openDialog('settings')}>
+          <Cloud size={17} aria-hidden="true" /><span>Settings</span>
+        </button>
         <button type="button" className="nav-item" aria-label={light ? 'Switch to Dark Slate' : 'Switch to Warm Paper Light'} title={light ? 'Dark Slate' : 'Warm Paper Light'} onClick={() => setLight(!light)}>
           {light ? <Sun size={17} /> : <Moon size={17} />}<span>{light ? 'Warm Paper Light' : 'Dark Slate'}</span>
         </button>
@@ -240,6 +248,16 @@ function WorkspaceApp({ data }: { data: Workspace }) {
         </>}
       </main>
     </div>
+    {dialog === 'settings' && <Modal title="Settings" description="Manage cloud sync and workspace preferences." close={() => setDialog(null)}>
+      <h3>Sync Status</h3><SyncSettings />
+      <div className="teacher-controls">
+        <Button variant="outline" onClick={() => setDialog('notes')}>Workspace notes</Button>
+        <Button variant="outline" onClick={() => setDialog('scale')}>Grade scale settings</Button>
+      </div>
+    </Modal>}
+    {dialog === 'notes' && <Modal title="Workspace notes" description="Notes are saved here as you type and merge when cloud sync connects." close={() => setDialog('settings')}>
+      <CollaborativeNotes />
+    </Modal>}
     {dialog === 'scale' && <GradeScaleModal bands={data.bands} close={() => setDialog(null)} />}
     {dialog === 'search' && <SearchModal data={data} close={() => setDialog(null)} openCourse={openCourse} go={go}
       openAssignment={assignmentId => {

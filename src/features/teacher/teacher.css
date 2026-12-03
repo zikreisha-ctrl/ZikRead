@@ -1,0 +1,19 @@
+.teacher-player { padding: .75rem; border: 1px solid var(--border); border-radius: .6rem; min-width: 0; }
+.teacher-controls { display: flex; align-items: center; flex-wrap: wrap; gap: .55rem; }
+.teacher-controls strong { margin-right: .25rem; }
+.teacher-controls select { width: auto; }
+.teacher-waveform { margin-top: .5rem; }
+.teacher-status { color: var(--muted-foreground); font-size: .82rem; margin-top: .35rem; }
+.teacher-status:empty { display: none; }
+.teacher-transcript { margin-top: .45rem; max-height: 8rem; overflow: auto; list-style: none; }
+.teacher-transcript button { text-align: start; width: 100%; padding: .4rem .55rem; border-radius: .35rem; overflow-wrap: anywhere; }
+.teacher-transcript [aria-current="true"] button { background: var(--accent); color: var(--accent-foreground); }
+.teacher-transcript button:focus-visible, .collaborative-notes:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.teacher-drawer { padding: 1.25rem; overflow: auto; }
+.teacher-drawer textarea { width: 100%; }
+.collaborative-notes { min-height: 12rem; padding: .7rem; border: 1px solid var(--border); border-radius: .45rem; overflow-wrap: anywhere; }
+.collaborative-notes ul, .collaborative-notes ol { padding-inline-start: 1.6rem; list-style: revert; }
+.sync-inspector { overflow-wrap: anywhere; }
+.sync-inspector dl { display: grid; grid-template-columns: 1fr auto; gap: .45rem .7rem; margin-block: .8rem; }
+.sync-inspector dd { text-align: end; font-variant-numeric: tabular-nums; }
+.sync-inspector form > button { margin-top: .6rem; }

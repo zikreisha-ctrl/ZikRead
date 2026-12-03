@@ -21,9 +21,30 @@ Exercise Questions also save progress and an answer scheme. Select text, click o
 
 ### Configure online import
 
-The frontend reads `VITE_IMPORT_ONLINE_URL` (the full `/functions/v1/import-online` URL) and `VITE_SUPABASE_PUBLISHABLE_KEY` at build time. Set the Edge Function's `IMPORT_ONLINE_PUBLIC_KEY` to the same publishable key and `IMPORT_ONLINE_ALLOWED_ORIGINS` to the comma-separated browser origins that may call it. The publishable key identifies the app. The workspace does not require a user sign-in.
+The frontend reads `VITE_IMPORT_ONLINE_URL` (the full `/functions/v1/import-online` URL), `VITE_SUPABASE_URL`, and `VITE_SUPABASE_PUBLISHABLE_KEY` at build time. Set the Edge Function's `IMPORT_ONLINE_PUBLIC_KEY` to the same publishable key and `IMPORT_ONLINE_ALLOWED_ORIGINS` to the comma-separated browser origins that may call it. Sign in from **Settings** before importing a URL. Each account can import up to ten URLs per minute.
 
 Deploy `supabase/functions/import-online` using the repository's Supabase configuration. The function checks each redirect and uses TLS pinned to a validated public address. It accepts HTTPS HTML and PDF responses up to 15 MB with an eight-second deadline. It returns cleaned HTML with links and external resources removed, or PDF bytes. Run `npm run test:edge` to check URL, DNS, size, and sanitization rules.
+
+## Phase 4
+
+Open a document and select **Teacher audio** to read the current page. The player follows the script sentence by sentence. Drag over the current sentence waveform to set a loop, or use **Set loop here** for a two-second region. **Teacher Script** lets you revise the narration. ZikRead hashes the page text with SHA-256 and checks IndexedDB and origin-private file storage before requesting narration. Offline playback uses the cached script and browser speech on devices with an installed voice. Pages without a cached script use the source text offline.
+
+The teacher Edge Function streams one sentence at a time from the configured model. It uses only the page text for facts and passes the previous page's final sentence for continuity. The neural service warms a Piper ONNX voice before accepting requests. The Edge Function emits each sentence as a WAV audio chunk with its start and end offsets. If the neural service is unavailable, the player reads the script through browser speech.
+
+### Cloud configuration
+
+1. Apply the Phase 4 migration and deploy `teacher-audio` and `import-online`. Both functions validate a Supabase access token and use database-backed per-account quotas.
+2. Set `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` before building the browser app. Set `ZIKREAD_ALLOWED_ORIGINS` on the Edge Function to the comma-separated frontend origins. Add the app URL to the Supabase Auth redirect allowlist for email sign-in. `VITE_TEACHER_AUDIO_URL` can override the default function URL.
+3. Set `TEACHER_LLM_API_KEY` on the Edge Function to enable model rewriting. It defaults to Gemini Flash through Google's OpenAI-compatible endpoint. `TEACHER_LLM_ENDPOINT` and `TEACHER_LLM_MODEL` select another compatible provider. The endpoint streams the speakable source text when no model key is configured.
+4. Deploy the Piper container to a host the Edge Function can reach over HTTPS. Mount a Piper-compatible `.onnx` file and its matching `.onnx.json` configuration in `/voices`. Set `TEACHER_TTS_MODEL` to the model path and use a shared random secret of at least 32 characters for `TEACHER_TTS_SECRET` in both the service and the Edge Function. Set the function's `TEACHER_TTS_ENDPOINT` to the HTTPS `/synthesize` URL. Keep the model key and shared secret in server environments.
+
+Build the service with `docker build -t zikread-teacher-tts services/teacher-tts`. The container listens on port 8765. It exposes `/health` for readiness checks and authenticates `/synthesize`. The voice files are supplied at deployment so the operator can choose a compatible voice and license.
+
+### Sync
+
+Use **Settings → Sync Status** to sign in and see the last successful sync, pending edits, and errors. A browser workspace binds to its first sync account. Edits remain in IndexedDB during a connection failure and sync retries when the browser reconnects.
+
+Use **Workspace notes** in Settings or **Notes** in the reader to edit Tiptap documents. Yjs merges note edits and ink strokes, including erasures. Import the same source document on each device to open its synced notes and ink. Document binaries and the teacher audio cache live on the device. Review and Pomodoro history use append-only events keyed by UUID. Academic context, course details, and assessments merge field by field using hybrid logical clocks.
 
 ## Setup
 

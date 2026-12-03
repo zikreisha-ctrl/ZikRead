@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowLeft, ArrowRight, Download, Highlighter, Lasso, MousePointer2, PenLine, Eraser, Type, X } from 'lucide-react'
 import type { PDFDocumentLoadingTask, PDFDocumentProxy } from 'pdfjs-dist'
 import { Button } from '@/components/ui/button'
@@ -9,6 +9,9 @@ import { removeBinary } from '@/storage/opfs'
 import { exerciseStatuses, type DocumentRecord, type ExerciseStatus, type Point, type Region, type StudyDestination, type Tool } from './model'
 import { PageSurface, readSelectedRegion } from './page-surface'
 import { useAutoScroll } from './use-auto-scroll'
+import { CollaborativeNotes } from '@/features/sync/notes'
+
+const TeacherPlayer = lazy(() => import('@/features/teacher/player').then(module => ({ default: module.TeacherPlayer })))
 
 const tools = [
   { label: 'Read', icon: MousePointer2, key: 'r' },
@@ -24,6 +27,8 @@ export function DocumentReader({ record, close }: { record: DocumentRecord; clos
   const [pdfError, setPdfError] = useState('')
   const [page, setPage] = useState(0)
   const [pageInput, setPageInput] = useState('1')
+  const [teacher, setTeacher] = useState(false)
+  const [notes, setNotes] = useState(false)
   const [tool, setTool] = useState<Tool>('Read')
   const [region, setRegion] = useState<Region>()
   const [notice, setNotice] = useState('')
@@ -166,6 +171,7 @@ export function DocumentReader({ record, close }: { record: DocumentRecord; clos
     <div className="doc-reader-heading">
       <Button type="button" variant="ghost" onClick={close}><ArrowLeft aria-hidden="true" /> Library</Button>
       <h2 title={record.title}>{record.title}</h2>
+      <Button type="button" variant="outline" onClick={() => setNotes(true)}>Notes</Button>
       <Button type="button" variant="outline" onClick={() => void exportPdf()} disabled={busy}>
         <Download aria-hidden="true" /> Export PDF
       </Button>
@@ -201,6 +207,7 @@ export function DocumentReader({ record, close }: { record: DocumentRecord; clos
         <span> / {record.pages.length}</span>
         <IconButton icon={ArrowRight} label="Skip Page" onClick={() => jump(page + 1, 'skip')} disabled={page === record.pages.length - 1} />
       </form>
+      <Button type="button" variant="outline" aria-expanded={teacher} onClick={() => setTeacher(value => !value)}>Teacher audio</Button>
       <div className="doc-scroll-controls">
         <Button type="button" variant="outline" aria-pressed={scroll.enabled} onClick={scroll.toggle}>
           Auto-scroll
@@ -210,6 +217,12 @@ export function DocumentReader({ record, close }: { record: DocumentRecord; clos
         </span>
       </div>
     </div>
+    {teacher && <Suspense fallback={<p role="status">Opening teacher audio…</p>}>
+      <TeacherPlayer key={record.id + ':' + page + ':' + Boolean(pdf)} record={record} page={page} pdf={pdf} />
+    </Suspense>}
+    {notes && <Modal title="Document notes" description="Notes are saved here as you type and merge when cloud sync connects." close={() => setNotes(false)}>
+      <CollaborativeNotes record={record} />
+    </Modal>}
     {isExercise && <div className="doc-selection-summary">
       {region ? <>
         <span>{region.text || 'Selected region on page ' + (region.page + 1)}</span>

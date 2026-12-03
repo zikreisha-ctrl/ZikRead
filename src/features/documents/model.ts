@@ -8,6 +8,7 @@ export interface DocumentRecord {
   title: string
   createdAt: number
   pages: DocumentPage[]
+  syncKey?: string
   pdfKey?: string
   status?: ExerciseStatus
   answerScheme?: string

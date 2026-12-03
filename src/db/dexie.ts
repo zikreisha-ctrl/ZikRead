@@ -3,6 +3,9 @@ import type {
   AcademicYear, Assessment, Assignment, Course, GradeScale, PomodoroSession, Semester, TimetableEntry,
 } from '@/types/domain'
 import type { Annotation, DocumentRecord, PageOcr, StudyItem } from '@/features/documents/model'
+import { installJournal, seedJournal } from '@/features/sync/journal'
+import type { FieldChange, SyncEvent, SyncState, InkEdit } from '@/features/sync/state'
+import type { TeacherCache } from '@/features/teacher/cache'
 import { DEFAULT_SCALE } from '@/lib/grades'
 import type { Deck, Passage, RecallCard, RecallEvent, RecallNote } from '@/features/recall/model'
 
@@ -27,6 +30,14 @@ export class ZikReadDatabase extends Dexie {
   srs_cards!: Table<RecallCard, string>
   srs_review_logs!: Table<RecallEvent, string>
   memorize_passages!: Table<Passage, string>
+
+  sync_fields!: Table<FieldChange, [string, string, string]>
+  sync_events!: Table<SyncEvent, string>
+  sync_state!: Table<SyncState, string>
+  sync_ink!: Table<InkEdit, number>
+  sync_ink_docs!: Table<{ key: string; update: Uint8Array; vector: Uint8Array }, string>
+  sync_notes!: Table<{ key: string; dirty?: string }, string>
+  teacher_audio_cache!: Table<TeacherCache, string>
 
   constructor(name = 'zikread') {
     super(name)
@@ -60,6 +71,16 @@ export class ZikReadDatabase extends Dexie {
           return () => store.migrateCaptures(tx, engine)
         }),
     ).then(migrate => migrate()))
+    this.version(4).stores({
+      sync_fields: '[entity+entity_id+field]',
+      sync_events: 'id',
+      sync_state: 'key',
+      sync_ink: '++sequence, docId',
+      sync_ink_docs: 'key',
+      sync_notes: 'key',
+      teacher_audio_cache: 'hash',
+    }).upgrade(seedJournal)
+    installJournal(this)
     this.srs_review_logs.hook('updating', () => { throw new Error('Review logs are append-only.') })
     this.srs_review_logs.hook('deleting', () => { throw new Error('Review logs are append-only.') })
     this.on('populate', () => this.grade_scales.add({ id: 'university', bands: DEFAULT_SCALE }))
@@ -123,7 +144,10 @@ export class ZikReadDatabase extends Dexie {
   }
 
   readWorkspace() {
-    return this.transaction('r', this.tables, async () => {
+    return this.transaction('r', [
+      this.academic_years, this.semesters, this.courses, this.assessments,
+      this.assignments, this.timetable_entries, this.pomodoro_sessions, this.grade_scales,
+    ], async () => {
       const [years, semesters, courses, assessments, assignments, timetable, sessions, scale] = await Promise.all([
         this.academic_years.toArray(), this.semesters.toArray(), this.courses.toArray(), this.assessments.toArray(),
         this.assignments.toArray(), this.timetable_entries.toArray(), this.pomodoro_sessions.toArray(),

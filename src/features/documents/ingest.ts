@@ -121,6 +121,8 @@ async function epubHtml(file: File) {
   }
 }
 
+import { accessToken } from '@/features/sync/client'
+
 const onlineEndpoint = import.meta.env.VITE_IMPORT_ONLINE_URL
 const onlineKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY
 export const onlineConfigured = Boolean(onlineEndpoint && onlineKey)
@@ -129,9 +131,11 @@ async function onlineFile(url: string) {
   if (!onlineConfigured) throw new Error('Online import requires a configured Supabase endpoint.')
   const parsed = new URL(url)
   if (parsed.protocol !== 'https:') throw new Error('Enter an HTTPS URL.')
+  const token = await accessToken()
+  if (!token) throw new Error('Sign in from Settings to import a URL.')
   const response = await fetch(onlineEndpoint, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', apikey: onlineKey },
+    headers: { 'Content-Type': 'application/json', apikey: onlineKey, Authorization: 'Bearer ' + token },
     body: JSON.stringify({ url: parsed.href }),
     signal: AbortSignal.timeout(12_000),
   })
