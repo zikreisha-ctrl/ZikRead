@@ -21,7 +21,7 @@ Exercise Questions also save progress and an answer scheme. Select text, click o
 
 ### Configure online import
 
-The frontend reads `VITE_IMPORT_ONLINE_URL` (the full `/functions/v1/import-online` URL), `VITE_SUPABASE_URL`, and `VITE_SUPABASE_PUBLISHABLE_KEY` at build time. Set the Edge Function's `IMPORT_ONLINE_PUBLIC_KEY` to the same publishable key and `IMPORT_ONLINE_ALLOWED_ORIGINS` to the comma-separated browser origins that may call it. Sign in from **Settings** before importing a URL. Each account can import up to ten URLs per minute.
+The frontend reads `VITE_IMPORT_ONLINE_URL` (the full `/functions/v1/import-online` URL), `VITE_SUPABASE_URL`, and `VITE_SUPABASE_PUBLISHABLE_KEY` at build time. Set `IMPORT_ONLINE_ALLOWED_ORIGINS` to the comma-separated browser origins that may call the Edge Function. The function accepts the project anon key by default. When using a publishable key, set `IMPORT_ONLINE_PUBLIC_KEY` to that key. Sign in from **Settings** before importing a URL. Each account can import up to ten URLs per minute.
 
 Deploy `supabase/functions/import-online` using the repository's Supabase configuration. The function checks each redirect and uses TLS pinned to a validated public address. It accepts HTTPS HTML and PDF responses up to 15 MB with an eight-second deadline. It returns cleaned HTML with links and external resources removed, or PDF bytes. Run `npm run test:edge` to check URL, DNS, size, and sanitization rules.
 
@@ -39,6 +39,10 @@ The teacher Edge Function streams one sentence at a time from the configured mod
 4. Deploy the Piper container to a host the Edge Function can reach over HTTPS. Mount a Piper-compatible `.onnx` file and its matching `.onnx.json` configuration in `/voices`. Set `TEACHER_TTS_MODEL` to the model path and use a shared random secret of at least 32 characters for `TEACHER_TTS_SECRET` in both the service and the Edge Function. Set the function's `TEACHER_TTS_ENDPOINT` to the HTTPS `/synthesize` URL. Keep the model key and shared secret in server environments.
 
 Build the service with `docker build -t zikread-teacher-tts services/teacher-tts`. The container listens on port 8765. It exposes `/health` for readiness checks and authenticates `/synthesize`. The voice files are supplied at deployment so the operator can choose a compatible voice and license.
+
+### GitHub Pages
+
+Set the repository's Pages source to GitHub Actions. The Pages workflow builds and deploys the PWA from `main`. Its Supabase URL and public anon key default to the ZikRead project and can be overridden with repository Actions variables named `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`. Set the Supabase Auth site URL and allowed redirect to the full Pages app URL, including the repository path and trailing slash. The Edge Function origin allowlists use the Pages origin without the repository path.
 
 ### Sync
 

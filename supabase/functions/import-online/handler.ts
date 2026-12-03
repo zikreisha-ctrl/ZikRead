@@ -3,7 +3,6 @@ import sanitizeHtml from 'npm:sanitize-html@2.18.2'
 import { collect, fetchDocument, ImportError, importUrl, maxBytes, requestTimeout } from './fetch-document.ts'
 
 const allowedOrigins = new Set((Deno.env.get('IMPORT_ONLINE_ALLOWED_ORIGINS') ?? '').split(',').map(value => value.trim()).filter(Boolean))
-const appKey = Deno.env.get('IMPORT_ONLINE_PUBLIC_KEY')
 let active = 0
 
 export function cleanHtml(bytes: Uint8Array) {
@@ -32,6 +31,7 @@ export async function handleImport(request: Request) {
   headers.set('Access-Control-Allow-Headers', 'apikey, authorization, content-type')
   if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers })
   if (request.method !== 'POST') return errorResponse(405, 'Use POST to import a document.')
+  const appKey = Deno.env.get('IMPORT_ONLINE_PUBLIC_KEY') ?? Deno.env.get('SUPABASE_ANON_KEY')
   if (!appKey || request.headers.get('apikey') !== appKey) return errorResponse(401, 'Online import is not configured for this app.')
   const quota = await authorize(request, 'url-import')
   if (quota !== 200) return errorResponse(quota, quotaMessage(quota))

@@ -63,7 +63,7 @@ export function SyncSettings() {
     const email = new FormData(event.currentTarget).get('email') as string
     setBusy(true)
     try {
-      const result = await supabase.auth.signInWithOtp({ email, options: { emailRedirectTo: location.origin } })
+      const result = await supabase.auth.signInWithOtp({ email, options: { emailRedirectTo: new URL(import.meta.env.BASE_URL, location.origin).href } })
       setMessage(result.error?.message ?? 'Check your email for the sign-in link.')
     } catch {
       setMessage('Could not send a sign-in link.')
