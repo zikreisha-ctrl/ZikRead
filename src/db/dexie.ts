@@ -2,6 +2,7 @@ import Dexie, { type Table } from 'dexie'
 import type {
   AcademicYear, Assessment, Assignment, Course, GradeScale, PomodoroSession, Semester, TimetableEntry,
 } from '@/types/domain'
+import type { Annotation, DocumentRecord, PageOcr, StudyItem } from '@/features/documents/model'
 import { DEFAULT_SCALE } from '@/lib/grades'
 
 export class ZikReadDatabase extends Dexie {
@@ -14,6 +15,12 @@ export class ZikReadDatabase extends Dexie {
   pomodoro_sessions!: Table<PomodoroSession, string>
   grade_scales!: Table<GradeScale, string>
 
+  documents!: Table<DocumentRecord, string>
+  annotations!: Table<Annotation, string>
+  page_ocr!: Table<PageOcr, [string, number]>
+  page_speeds!: Table<{ docId: string; page: number; speed: number }, [string, number]>
+  study_items!: Table<StudyItem, string>
+
   constructor(name = 'zikread') {
     super(name)
     this.version(1).stores({
@@ -25,6 +32,13 @@ export class ZikReadDatabase extends Dexie {
       timetable_entries: 'id, courseId, weekday',
       pomodoro_sessions: 'id, courseId, completedAt',
       grade_scales: 'id',
+    })
+    this.version(2).stores({
+      documents: 'id, docKind',
+      annotations: 'id, [docId+page]',
+      page_ocr: '[docId+page]',
+      page_speeds: '[docId+page]',
+      study_items: 'id, destination, dueAt',
     })
     this.on('populate', () => this.grade_scales.add({ id: 'university', bands: DEFAULT_SCALE }))
   }

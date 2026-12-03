@@ -3,11 +3,22 @@ import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vitest/config'
 import react from '@vitejs/plugin-react'
 import tailwind from '@tailwindcss/vite'
+import { viteStaticCopy } from 'vite-plugin-static-copy'
 
 export default defineConfig({
   plugins: [
     react(),
     tailwind(),
+    viteStaticCopy({ targets: [
+      ...['cmaps', 'standard_fonts', 'wasm', 'iccs'].map(folder => ({
+        src: 'node_modules/pdfjs-dist/' + folder + '/*', dest: 'document-assets/pdf/' + folder, rename: { stripBase: true as const },
+      })),
+      ...[
+        'tesseract.js/dist/worker.min.js',
+        'tesseract.js-core/tesseract-core-lstm.wasm.js',
+        '@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz',
+      ].map(file => ({ src: 'node_modules/' + file, dest: 'document-assets/ocr', rename: { stripBase: true as const } })),
+    ] }),
     {
       name: 'zikread-offline',
       apply: 'build',
@@ -39,6 +50,14 @@ self.addEventListener('fetch', event => {
   if (request.method !== 'GET' || url.origin !== self.location.origin) return;
   if (request.mode === 'navigate') {
     event.respondWith(fetch(request).catch(() => caches.open(version).then(cache => cache.match('/index.html'))));
+  } else if (url.pathname.startsWith('/document-assets/')) {
+    event.respondWith(caches.open(version).then(async cache => {
+      const hit = await cache.match(request);
+      if (hit) return hit;
+      const response = await fetch(request);
+      if (response.ok) await cache.put(request, response.clone()).catch(() => {});
+      return response;
+    }));
   } else if (assets.includes(url.pathname)) {
     event.respondWith(caches.open(version).then(cache => cache.match(url.pathname)).then(hit => hit || fetch(request)));
   }
@@ -54,6 +73,6 @@ self.addEventListener('fetch', event => {
       if (id.includes('/node_modules/dexie/')) return 'dexie'
     } } },
   },
-  resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
+  resolve: { dedupe: ['@tiptap/core'], alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
   test: { include: ['src/**/*.test.ts'] },
 })

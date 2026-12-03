@@ -1,7 +1,7 @@
-import { useEffect, useState, type CSSProperties } from 'react'
+import { lazy, Suspense, useEffect, useState, type CSSProperties } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import {
-  BookOpen, CalendarDays, ChevronRight, ClipboardList, Database, GraduationCap, LayoutDashboard, Menu, Moon, PanelLeftClose,
+  BookOpen, Brain, CalendarDays, FileQuestion, Layers3, ChevronRight, ClipboardList, Database, GraduationCap, LayoutDashboard, Menu, Moon, PanelLeftClose,
   PanelLeftOpen, Plus, Search, Settings2, Sun, Target, Timer, Trash2, WifiOff,
 } from 'lucide-react'
 import { db, newId, type Workspace } from '@/db/dexie'
@@ -17,11 +17,18 @@ import { Assignments, Timetable } from '@/features/planner'
 import { MiniTimer, Pomodoro } from '@/features/pomodoro'
 import { watchTimer } from '@/features/pomodoro-store'
 
+const DocumentLibrary = lazy(() => import('@/features/documents/library').then(module => ({ default: module.DocumentLibrary })))
+const StudyLibrary = lazy(() => import('@/features/documents/study').then(module => ({ default: module.StudyLibrary })))
+
 const navigation = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
   { id: 'simulator', label: 'CGPA simulator', icon: Target },
   { id: 'timetable', label: 'Timetable', icon: CalendarDays },
   { id: 'assignments', label: 'Assignments', icon: ClipboardList },
+  { id: 'notebooks', label: 'Notebooks', icon: BookOpen },
+  { id: 'exercises', label: 'Exercise Questions', icon: FileQuestion },
+  { id: 'srs', label: 'SRS Cards', icon: Layers3 },
+  { id: 'memorize', label: 'Memorize', icon: Brain },
   { id: 'focus', label: 'Focus timer', icon: Timer },
 ] as const
 type View = typeof navigation[number]['id'] | 'course'
@@ -222,6 +229,12 @@ function WorkspaceApp({ data }: { data: Workspace }) {
           {current === 'simulator' && <Simulator key={semester?.id} courses={courses} rows={assessments} bands={data.bands} />}
           {current === 'timetable' && <Timetable key={semester?.id} courses={courses} entries={data.timetable.filter(row => courseIds.has(row.courseId))} />}
           {current === 'assignments' && <Assignments key={semester?.id} courses={courses} assignments={assignments} />}
+          <Suspense fallback={<p role="status">Loading…</p>}>
+            {current === 'notebooks' && <DocumentLibrary key="notebook" docKind="notebook" />}
+            {current === 'exercises' && <DocumentLibrary key="exercise" docKind="exercise" />}
+            {current === 'srs' && <StudyLibrary key="srs" destination="srs" />}
+            {current === 'memorize' && <StudyLibrary key="memorize" destination="memorize" />}
+          </Suspense>
           {current === 'focus' && <Pomodoro courses={data.courses} sessions={data.sessions} />}
         </>}
       </main>

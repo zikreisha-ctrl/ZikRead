@@ -13,6 +13,18 @@ The workspace starts empty. Select **Load example semester** to try the features
 
 The grade simulator holds graded assessments fixed. For multiple pending finals in a course, it applies the same what-if percentage to each. Auto-Solve minimizes the sum of required final percentages across the selected semester’s courses while meeting the cumulative target with credit-weighted grades. Unmarked coursework contributes zero to grade targets until a mark is entered, while the maximum possible course total includes the available unmarked coursework points.
 
+## Documents and ink
+
+Open **Notebooks** or **Exercise Questions** to import a PDF, DOCX, EPUB, Markdown, plain text, or multiple camera photos. Both use the same reader, with selectable text, pressure-sensitive ink, a whole-stroke eraser, a lasso, text boxes, and annotated PDF export. **Scan photos** offers batch crop and rotation. English OCR runs in a local browser worker. Document binaries and saved study-region images live in origin-private file storage, while annotations, settings, and study items live in IndexedDB. File storage requires a modern browser on HTTPS or localhost.
+
+Exercise Questions also save progress and an answer scheme. Select text, click or draw a highlight, or lasso a region to send it to **SRS Cards** or **Memorize**. The local SRS queue starts successful reviews at one day and doubles the interval up to one year. An unsuccessful review comes back after ten minutes.
+
+### Configure online import
+
+The frontend reads `VITE_IMPORT_ONLINE_URL` (the full `/functions/v1/import-online` URL) and `VITE_SUPABASE_PUBLISHABLE_KEY` at build time. Set the Edge Function's `IMPORT_ONLINE_PUBLIC_KEY` to the same publishable key and `IMPORT_ONLINE_ALLOWED_ORIGINS` to the comma-separated browser origins that may call it. The publishable key identifies the app. The workspace does not require a user sign-in.
+
+Deploy `supabase/functions/import-online` using the repository's Supabase configuration. The function checks each redirect and uses TLS pinned to a validated public address. It accepts HTTPS HTML and PDF responses up to 15 MB with an eight-second deadline. It returns cleaned HTML with links and external resources removed, or PDF bytes. Run `npm run test:edge` to check URL, DNS, size, and sanitization rules.
+
 ## Setup
 
 Requires Node.js 24. The existing Supabase checks use Docker.
