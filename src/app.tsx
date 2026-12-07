@@ -226,7 +226,7 @@ function WorkspaceApp({ data }: { data: Workspace }) {
           openCourse={openCourse} onAdd={add} onExample={!data.years.length ? () => setDialog('example') : undefined}
           onSimulator={() => go('simulator')} onAssignments={() => go('assignments')} onTimer={() => go('focus')} /> : <>
           <div className="page-title">
-            <div><div className="hero-context">{current === 'course' ? course?.code : semester ? `${year?.name} · ${semester.name}` : 'Academic workspace'}</div>
+            <div>{(current === 'course' || (year && semester)) && <div className="hero-context">{current === 'course' ? course?.code : `${year?.name} · ${semester?.name}`}</div>}
               <h1>{current === 'course' ? course?.name : activeNav?.label}</h1>
               {current === 'course' && <p>{course?.creditHours} credit hours · Target {course?.targetGrade}</p>}</div>
             {current === 'course' && course && <div className="inline-actions">

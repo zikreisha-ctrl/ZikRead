@@ -71,7 +71,7 @@ export function DocumentLibrary({ docKind }: { docKind: DocKind }) {
         ))}
       </ul>
     ) : <Empty icon={notebook ? BookOpen : ClipboardList} title={notebook ? 'No notebooks yet' : 'No exercise questions yet'}>
-      Import a PDF, Word document, EPUB, Markdown, or text file to start reading and annotating.
+      Import a PDF, DOCX, EPUB, Markdown, or text file. You can also start with a blank {notebook ? 'notebook' : 'question'}.
     </Empty>}
     {dialog === 'text' && <Modal title={notebook ? 'New notebook' : 'New question'} description="Enter text or Markdown. Use ==text== to mark a highlight." close={() => { if (!busy) setDialog(undefined) }}>
       <SaveForm action="Create" close={() => setDialog(undefined)} onSave={data => add({
@@ -84,8 +84,8 @@ export function DocumentLibrary({ docKind }: { docKind: DocKind }) {
     {dialog === 'online' && <Modal title="Import Online" description="Open an HTTPS page or PDF from a public website." close={() => { if (!busy) setDialog(undefined) }}>
       {onlineConfigured ? <SaveForm action="Import" close={() => setDialog(undefined)} onSave={data =>
         add({ kind: 'online', url: requiredText(data, 'url', 'an HTTPS URL') })}>
-        <Field label="Document URL"><Input name="url" type="url" autoComplete="off" spellCheck={false} placeholder="https://example.org/notes.pdf…" required /></Field>
-      </SaveForm> : <Notice>Online import is unavailable until this workspace has a Supabase import endpoint.</Notice>}
+        <Field label="Document URL"><Input name="url" type="url" autoComplete="off" spellCheck={false} placeholder="https://example.org/notes.pdf" required /></Field>
+      </SaveForm> : <Notice>Online import is unavailable in this workspace. Download the document and choose Import file.</Notice>}
     </Modal>}
     {dialog === 'photos' && (
       <section className="doc-study-card" aria-label="Scan photos">
