@@ -1,5 +1,5 @@
 import type { CSSProperties } from 'react'
-import { ArrowUpRight, BookOpen, CalendarDays, ChartNoAxesCombined, ClipboardList, Clock3, GraduationCap, Layers3, Plus, Target, Timer } from 'lucide-react'
+import { ArrowUpRight, BookOpen, CalendarDays, ClipboardList, Clock3, Layers3, Plus, Target, Timer } from 'lucide-react'
 import type { AcademicYear, Assessment, Assignment, Course, PomodoroSession, Semester } from '@/types/domain'
 import { assessmentProgress, formatNumber } from '@/lib/grades'
 import { Button } from '@/components/ui/button'
@@ -15,25 +15,17 @@ export function Overview({ year, semester, courses, assessments, assignments, se
 }) {
   const pending = assignments.filter(row => !row.completed).sort((a, b) => a.dueAt - b.dueAt)
   const credits = courses.reduce((sum, course) => sum + course.creditHours, 0)
-  const minutes = sessions.reduce((sum, session) => sum + session.focusSeconds / 60, 0)
+  const minutes = Math.floor(sessions.reduce((sum, session) => sum + session.focusSeconds, 0) / 60)
 
   return <>
     <section className="overview-hero">
       <div>
-        <div className="hero-context"><CalendarDays size={15} />{year && semester ? `${year.name} · ${semester.name}` : 'Academic workspace'}</div>
+        {year && <div className="hero-context"><CalendarDays size={15} aria-hidden="true" />{year.name}{semester && ` · ${semester.name}`}</div>}
         <h1>Semester overview</h1>
-        <p>Keep grades, deadlines, and study time in view.</p>
-        <div className="hero-actions">
+      </div>
+      <div className="hero-actions">
           <Button onClick={onAdd}><Plus />{semester ? 'Add course' : year ? 'Add semester' : 'Add year'}</Button>
           <Button variant="outline" onClick={onSimulator}><Target />CGPA simulator</Button>
-        </div>
-      </div>
-      <div className="hero-art" aria-hidden="true">
-        <i /><i /><i /><i />
-        <span className="hero-orbit orbit-top"><GraduationCap size={26} strokeWidth={1.6} /></span>
-        <span className="hero-orbit orbit-left"><BookOpen size={18} strokeWidth={1.6} /></span>
-        <span className="hero-orbit orbit-right"><ChartNoAxesCombined size={21} strokeWidth={1.6} /></span>
-        <span className="hero-spark spark-one" /><span className="hero-spark spark-two" /><span className="hero-spark spark-three" />
       </div>
     </section>
     <div className="metric-grid">
@@ -44,7 +36,7 @@ export function Overview({ year, semester, courses, assessments, assignments, se
     </div>
     <div className="overview-grid">
       <section className="course-section">
-        <div className="section-head"><div><h2>All courses</h2><p>{semester ? `Courses in ${semester.name}` : 'Your courses will appear here.'}</p></div>
+        <div className="section-head"><div><h2>All courses</h2></div>
           {semester && <Button size="sm" variant="outline" onClick={onAdd}><Plus />Course</Button>}</div>
         {courses.length ? <div className="course-grid">{courses.map(course => {
           const progress = assessmentProgress(assessments.filter(item => item.courseId === course.id))
@@ -57,15 +49,15 @@ export function Overview({ year, semester, courses, assessments, assignments, se
             <Progress aria-label={`${course.code} carry marks`} value={carryWeight ? Math.min(100, progress.carry / carryWeight * 100) : 0} />
           </button>
         })}</div> : <div className="panel">
-          <Empty icon={BookOpen} title={semester ? 'No courses in this semester' : 'Set up your academic year'}
+          <Empty icon={BookOpen} title={semester ? 'No courses in this semester' : year ? 'Add your first semester' : 'Set up your academic year'}
             action={onExample ? 'Load example semester' : undefined} onAction={onExample}>
-            {semester ? 'Add a course to start recording marks and deadlines.' : 'Create your own year or explore grades and planning with example data.'}
+            {semester ? 'Add a course to start recording marks and deadlines.' : year ? 'Add a semester to this year before creating a course.' : 'Add a year to start tracking courses, or load the example semester.'}
           </Empty>
         </div>}
       </section>
       <aside className="overview-aside">
         <section className="panel upcoming">
-          <div className="section-head"><div><h2>Upcoming</h2><p>Assignment deadlines</p></div><span className="stat-icon amber"><CalendarDays size={17} /></span></div>
+          <div className="section-head"><div><h2>Assignment deadlines</h2></div><span className="stat-icon amber"><CalendarDays size={17} /></span></div>
           {pending.length ? <div className="upcoming-list">{pending.slice(0, 4).map(row => {
             const course = courses.find(item => item.id === row.courseId)
             return <button type="button" className="upcoming-item" key={row.id} onClick={onAssignments}>
@@ -77,7 +69,7 @@ export function Overview({ year, semester, courses, assessments, assignments, se
         </section>
         <section className="panel focus-link">
           <span className="stat-icon"><Clock3 size={18} /></span>
-          <div><h2>Focus timer</h2><p>Start a Pomodoro session.</p></div>
+          <div><h2>Focus timer</h2></div>
           <Button variant="ghost" size="icon" title="Open focus timer" aria-label="Open focus timer" onClick={onTimer}><ArrowUpRight /></Button>
         </section>
       </aside>
