@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
+import { ChevronDown, ChevronUp, FileText, Pause, Play, Repeat } from 'lucide-react'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
 import WaveSurfer from 'wavesurfer.js'
 import Regions from 'wavesurfer.js/dist/plugins/regions.esm.js'
 import { Button } from '@/components/ui/button'
-import { Field, Notice, Select } from '@/components/shared'
+import { Field, Notice } from '@/components/shared'
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
 import { db } from '@/db/dexie'
 import { sha256 } from '@/features/sync/crdt'
@@ -11,6 +12,14 @@ import type { DocumentRecord } from '@/features/documents/model'
 import { clipAudio, pageText, saveTeacher, type TeacherSentence } from './cache'
 import { sourceScript, streamTeacher } from './stream'
 import './teacher.css'
+
+const speeds = [0.75, 1, 1.25, 1.5, 1.75, 2] as const
+
+function formatClock(seconds: number) {
+  if (!Number.isFinite(seconds) || seconds < 0) return '0:00'
+  const whole = Math.floor(seconds)
+  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`
+}
 
 export function TeacherPlayer({ record, page, pdf }: { record: DocumentRecord; page: number; pdf?: PDFDocumentProxy }) {
   const [source, setSource] = useState<{ text: string; hash: string; cached: boolean }>()
@@ -27,6 +36,9 @@ export function TeacherPlayer({ record, page, pdf }: { record: DocumentRecord; p
   const [saving, setSaving] = useState(false)
   const [clipVersion, setClipVersion] = useState(0)
   const [hasRegion, setHasRegion] = useState(false)
+  const [collapsed, setCollapsed] = useState(false)
+  const [elapsed, setElapsed] = useState(0)
+  const [duration, setDuration] = useState(0)
   const waveform = useRef<HTMLDivElement>(null)
   const transcript = useRef<HTMLOListElement>(null)
   const wave = useRef<WaveSurfer | undefined>(undefined)
@@ -69,12 +81,12 @@ export function TeacherPlayer({ record, page, pdf }: { record: DocumentRecord; p
   useEffect(() => {
     const plugin = Regions.create()
     const player = WaveSurfer.create({
-      container: waveform.current!, height: 50, waveColor: '#819294', progressColor: '#24b7a2',
-      cursorColor: '#24b7a2', barWidth: 2, barGap: 2, barRadius: 2, plugins: [plugin],
+      container: waveform.current!, height: 24, waveColor: '#8E8B84', progressColor: '#3D6B59',
+      cursorColor: '#3D6B59', barWidth: 2, barGap: 2, barRadius: 1, plugins: [plugin],
     })
     wave.current = player
     regions.current = plugin
-    const drag = plugin.enableDragSelection({ color: '#24b7a255' })
+    const drag = plugin.enableDragSelection({ color: 'rgba(61, 107, 89, 0.18)' })
     const newRegion = plugin.on('region-created', region => {
       for (const old of plugin.getRegions()) if (old !== region) old.remove()
       setHasRegion(true)
@@ -83,6 +95,8 @@ export function TeacherPlayer({ record, page, pdf }: { record: DocumentRecord; p
     const out = plugin.on('region-out', region => {
       if (options.current.loop && player.isPlaying()) player.setTime(region.start)
     })
+    const onTime = player.on('timeupdate', time => setElapsed(time))
+    const onReady = player.on('ready', total => setDuration(total))
     const finish = player.on('finish', () => {
       if (options.current.loop) {
         player.setTime(plugin.getRegions()[0]?.start ?? 0)
@@ -93,6 +107,8 @@ export function TeacherPlayer({ record, page, pdf }: { record: DocumentRecord; p
       drag()
       newRegion()
       out()
+      onTime()
+      onReady()
       finish()
       wave.current = undefined
       regions.current = undefined
@@ -245,6 +261,14 @@ export function TeacherPlayer({ record, page, pdf }: { record: DocumentRecord; p
     }
   }
 
+  function cycleSpeed() {
+    const idx = speeds.indexOf(speed as typeof speeds[number])
+    const next = speeds[(idx + 1) % speeds.length]
+    setSpeed(next)
+    if (mode === 'audio') wave.current?.setPlaybackRate(next, true)
+    if (spoken.current) setClipVersion(value => value + 1)
+  }
+
   async function saveScript() {
     if (!source || !draft.trim()) return
     setSaving(true)
@@ -266,52 +290,133 @@ export function TeacherPlayer({ record, page, pdf }: { record: DocumentRecord; p
     }
   }
 
-  return <section className="teacher-player" aria-label="Teacher audio">
-    <div className="teacher-controls">
-      <strong>Teacher audio · Page {page + 1}</strong>
-      <Button type="button" size="sm" onClick={playing && !finished ? pause : play} disabled={!source}>
-        {playing && !finished ? 'Pause' : 'Play'}
-      </Button>
-      <Button type="button" size="sm" variant="outline" disabled={!source || generating} onClick={() => {
-        setDraft(clips.map(clip => clip.text).join('\n'))
-        setScript(true)
-      }}>Teacher Script</Button>
-      <Select aria-label="Playback speed" value={speed} onChange={event => {
-        const next = Number(event.target.value)
-        setSpeed(next)
-        if (mode === 'audio') wave.current?.setPlaybackRate(next, true)
-        if (spoken.current) setClipVersion(value => value + 1)
-      }}>{[0.75, 1, 1.25, 1.5, 1.75, 2].map(value => <option key={value} value={value}>{value}×</option>)}</Select>
-      <Button type="button" size="sm" variant="outline" aria-pressed={loop} disabled={!current?.ready}
-        onClick={() => setLoop(!loop)}>{hasRegion ? 'Loop region' : 'Loop sentence'}</Button>
-      {mode === 'audio' && <Button type="button" variant="ghost" size="sm" disabled={!loop} onClick={() => {
-        const player = wave.current!
-        const start = player.getCurrentTime()
-        if (start < player.getDuration()) regions.current?.addRegion({
-          start, end: Math.min(start + 2, player.getDuration()), color: '#24b7a255',
-        })
-      }}>Set loop here</Button>}
-    </div>
-    <div className="teacher-waveform" aria-label="Current sentence waveform" ref={waveform} hidden={mode !== 'audio'} />
-    {notice && <Notice>{notice}</Notice>}
-    <p className="teacher-status" role="status">{finished ? 'Page complete' : mode === 'speech' ? 'Browser speech' :
-      mode === 'audio' ? 'Neural audio · Drag on the waveform to select a loop' : generating ? 'Preparing teacher audio…' : ''}</p>
-    <ol className="teacher-transcript" aria-label="Follow-along script" ref={transcript} hidden={!clips.length || !activated.current}>
-      {clips.map((clip, at) => <li key={at} aria-current={at === index && mode ? 'true' : undefined}>
-        <button type="button" disabled={!clip.ready} onClick={() => {
-          setIndex(at)
-          setPlaying(true)
-          if (at === index) setClipVersion(value => value + 1)
-        }}>{clip.text}</button>
-      </li>)}
-    </ol>
-    <Sheet open={script} onOpenChange={setScript}>
-      <SheetContent className="teacher-drawer">
-        <SheetTitle>Teacher Script</SheetTitle>
-        <SheetDescription>Edit the narration for this page. Your edits are saved on this device and use browser speech.</SheetDescription>
-        <Field label="Script"><textarea rows={12} value={draft} maxLength={64000} onChange={event => setDraft(event.target.value)} /></Field>
-        <Button disabled={!draft.trim() || saving} onClick={() => void saveScript()}>{saving ? 'Saving…' : 'Save script'}</Button>
-      </SheetContent>
-    </Sheet>
-  </section>
+  const isPlaying = playing && !finished
+  const progressPct = duration > 0 ? Math.min(100, (elapsed / duration) * 100) : clips.length ? ((index + 1) / clips.length) * 100 : 0
+
+  return (
+    <section
+      className="teacher-bar"
+      data-collapsed={collapsed ? 'true' : undefined}
+      aria-label="Teacher audio"
+    >
+      <div className="teacher-bar-row">
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label={isPlaying ? 'Pause' : 'Play'}
+          onClick={isPlaying ? pause : play}
+          disabled={!source}
+        >
+          {isPlaying ? <Pause size={16} strokeWidth={1.5} /> : <Play size={16} strokeWidth={1.5} />}
+        </Button>
+
+        <div className="teacher-scrubber-wrap">
+          <div
+            className="teacher-waveform"
+            aria-label="Current sentence waveform"
+            ref={waveform}
+            hidden={mode !== 'audio' || collapsed}
+          />
+          {(mode !== 'audio' || collapsed) && (
+            <div className="teacher-hairline-track" aria-hidden="true">
+              <div className="teacher-hairline-fill" style={{ width: `${progressPct}%` }} />
+            </div>
+          )}
+        </div>
+
+        <span className="font-mono-num text-xs text-ink-muted shrink-0">
+          {mode === 'audio' ? `${formatClock(elapsed)} / ${formatClock(duration)}` : `P.${page + 1} · ${Math.min(index + 1, Math.max(clips.length, 1))}/${Math.max(clips.length, 1)}`}
+        </span>
+
+        <button
+          type="button"
+          className="teacher-speed-btn"
+          aria-label={`Playback speed ${speed.toFixed(1)}x`}
+          onClick={cycleSpeed}
+        >
+          {speed.toFixed(1)}x
+        </button>
+
+        {!collapsed && (
+          <>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label={hasRegion ? 'Loop region' : 'Loop sentence'}
+              aria-pressed={loop}
+              disabled={!current?.ready}
+              onClick={() => setLoop(!loop)}
+            >
+              <Repeat size={15} strokeWidth={1.5} className={loop ? 'text-accent' : undefined} />
+            </Button>
+
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Teacher Script"
+              disabled={!source || generating}
+              onClick={() => {
+                setDraft(clips.map(clip => clip.text).join('\n'))
+                setScript(true)
+              }}
+            >
+              <FileText size={15} strokeWidth={1.5} />
+            </Button>
+          </>
+        )}
+
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label={collapsed ? 'Expand audio bar' : 'Collapse audio bar'}
+          onClick={() => setCollapsed(prev => !prev)}
+        >
+          {collapsed ? <ChevronUp size={15} strokeWidth={1.5} /> : <ChevronDown size={15} strokeWidth={1.5} />}
+        </Button>
+      </div>
+
+      {!collapsed && notice && <div className="px-4 pb-2"><Notice>{notice}</Notice></div>}
+
+      <p className="sr-only" role="status">
+        {finished ? 'Page complete' : mode === 'speech' ? 'Browser speech' : mode === 'audio' ? 'Neural audio' : generating ? 'Preparing teacher audio…' : ''}
+      </p>
+
+      <ol className="sr-only" aria-label="Follow-along script" ref={transcript} hidden={!clips.length || !activated.current}>
+        {clips.map((clip, at) => (
+          <li key={at} aria-current={at === index && mode ? 'true' : undefined}>
+            <button
+              type="button"
+              disabled={!clip.ready}
+              onClick={() => {
+                setIndex(at)
+                setPlaying(true)
+                if (at === index) setClipVersion(value => value + 1)
+              }}
+            >
+              {clip.text}
+            </button>
+          </li>
+        ))}
+      </ol>
+
+      <Sheet open={script} onOpenChange={setScript}>
+        <SheetContent side="bottom" className="teacher-drawer">
+          <SheetTitle>Teacher Script</SheetTitle>
+          <SheetDescription>Edit the narration for this page. Edits are saved on this device.</SheetDescription>
+          <Field label="Script">
+            <textarea rows={10} value={draft} maxLength={64000} onChange={event => setDraft(event.target.value)} />
+          </Field>
+          <div className="modal-actions">
+            <Button variant="primary" disabled={!draft.trim() || saving} onClick={() => void saveScript()}>
+              {saving ? 'Saving…' : 'Save script'}
+            </Button>
+          </div>
+        </SheetContent>
+      </Sheet>
+    </section>
+  )
 }
