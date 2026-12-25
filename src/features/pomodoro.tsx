@@ -21,16 +21,22 @@ function useRemaining() {
 }
 
 export function MiniTimer() {
+  const active = useTimer(state => state.sessionId !== null || state.deadline !== null)
   const running = useTimer(state => state.deadline !== null)
   const toggle = useTimer(state => state.toggle)
-  const reset = useTimer(state => state.reset)
   const left = useRemaining()
-  return <div className="mini-timer" aria-label="Mini Pomodoro timer">
-    <button type="button" className="mini-toggle" onClick={toggle} aria-label={running ? 'Pause mini Pomodoro' : 'Start mini Pomodoro'}>
-      {running ? <Pause size={13} /> : <Play size={13} />}<span>{formatTimer(left)}</span>
+  if (!active) return null
+  return (
+    <button
+      type="button"
+      className="mini-timer-text"
+      onClick={toggle}
+      aria-label={running ? 'Pause Pomodoro timer' : 'Resume Pomodoro timer'}
+      title={running ? 'Pause timer' : 'Resume timer'}
+    >
+      <span>{formatTimer(left)}</span>
     </button>
-    <IconButton icon={RotateCcw} label="Reset mini Pomodoro" onClick={reset} />
-  </div>
+  )
 }
 
 export function Pomodoro({ courses, sessions }: { courses: Course[]; sessions: PomodoroSession[] }) {
@@ -38,49 +44,170 @@ export function Pomodoro({ courses, sessions }: { courses: Course[]; sessions: P
   const left = useRemaining()
   const [custom, setCustom] = useState(false)
   const length = state.phase === 'focus' ? state.focusMinutes : state.breakMinutes
-  const completion = Math.max(0, 100 - left / (length * 600))
+  const completion = Math.max(0, Math.min(100, 100 - left / (length * 600)))
   const active = state.sessionId !== null
   const tagged = courses.find(course => course.id === (active ? state.sessionCourse : state.courseId))
   const running = state.deadline !== null
 
-  return <div className="focus-layout">
-    <section className="panel focus-panel">
-      <div className="section-head"><div><h2>Pomodoro timer</h2><p>Choose a focus interval and take a break when it ends.</p></div>
-        <IconButton icon={state.muted ? VolumeX : Volume2} label={state.muted ? 'Unmute completion chime' : 'Mute completion chime'} onClick={() => state.setMuted(!state.muted)} /></div>
-      <div className="timer-presets">
-        <Button variant={state.focusMinutes === 25 && state.breakMinutes === 5 ? 'default' : 'outline'} disabled={active} onClick={() => state.configure(25, 5)}>25 / 5</Button>
-        <Button variant={state.focusMinutes === 50 && state.breakMinutes === 10 ? 'default' : 'outline'} disabled={active} onClick={() => state.configure(50, 10)}>50 / 10</Button>
-        <Button variant="outline" disabled={active} onClick={() => setCustom(true)}><Settings2 />Custom</Button>
-      </div>
-      <div className="focus-clock" style={{ '--completion': `${completion}%` } as React.CSSProperties}>
-        <div><span>{state.phase === 'focus' ? 'Focus time' : 'Break time'}</span><strong>{formatTimer(left)}</strong></div>
-      </div>
-      <div className="focus-actions">
-        <Button size="lg" onClick={state.toggle}>{running ? <Pause /> : <Play />}{running ? 'Pause' : active ? 'Resume' : 'Start'}</Button>
-        <Button size="lg" variant="outline" onClick={state.reset}><RotateCcw />Reset</Button>
-      </div>
-      <Field label="Tag a course"><Select value={tagged?.id ?? ''} disabled={active} onChange={e => state.setCourse(e.target.value || null)}>
-        <option value="">No course</option>{courses.map(course => <option key={course.id} value={course.id}>{course.code} · {course.name}</option>)}
-      </Select></Field>
-      {state.error && <Notice>{state.error}</Notice>}
-    </section>
-    <section className="panel focus-history">
-      <div className="section-head"><div><h2>Focus history</h2><p>Completed focus intervals saved on this device.</p></div></div>
-      {!sessions.length && <div className="empty"><span className="stat-icon"><Timer size={20} /></span><h3>No completed sessions</h3><p>Your first focus session will appear here.</p></div>}
-      {[...sessions].sort((a, b) => b.completedAt - a.completedAt).map(session => <div className="history-row" key={session.id}>
-        <span className="stat-icon"><Check size={17} /></span>
-        <div><strong>{courses.find(course => course.id === session.courseId)?.code ?? 'Focus session'}</strong>
-          <small>{new Date(session.completedAt).toLocaleString()}</small></div>
-        <span><Clock3 size={14} />{session.focusSeconds / 60} min</span>
-      </div>)}
-    </section>
-    {custom && <Modal title="Custom Pomodoro" description="Set your focus and break durations." close={() => setCustom(false)}>
-      <SaveForm close={() => setCustom(false)} onSave={async data => state.configure(Number(data.get('focus')), Number(data.get('rest')))}>
-        <div className="input-grid">
-          <Field label="Focus minutes"><Input name="focus" type="number" required min="1" max="180" defaultValue={state.focusMinutes} /></Field>
-          <Field label="Break minutes"><Input name="rest" type="number" required min="1" max="90" defaultValue={state.breakMinutes} /></Field>
+  const radius = 102
+  const circumference = 2 * Math.PI * radius
+  const dashOffset = circumference * (1 - completion / 100)
+
+  return (
+    <div className="focus-layout">
+      <section className="flex flex-col gap-5">
+        <div className="section-head">
+          <div>
+            <h2>Focus timer</h2>
+            <p>Choose an interval and pause when needed.</p>
+          </div>
+          <IconButton
+            icon={state.muted ? VolumeX : Volume2}
+            label={state.muted ? 'Unmute completion chime' : 'Mute completion chime'}
+            onClick={() => state.setMuted(!state.muted)}
+          />
         </div>
-      </SaveForm>
-    </Modal>}
-  </div>
+
+        <div className="timer-presets">
+          <Button
+            variant={state.focusMinutes === 25 && state.breakMinutes === 5 ? 'primary' : 'secondary'}
+            size="sm"
+            disabled={active}
+            onClick={() => state.configure(25, 5)}
+          >
+            25 / 5
+          </Button>
+          <Button
+            variant={state.focusMinutes === 50 && state.breakMinutes === 10 ? 'primary' : 'secondary'}
+            size="sm"
+            disabled={active}
+            onClick={() => state.configure(50, 10)}
+          >
+            50 / 10
+          </Button>
+          <Button variant="secondary" size="sm" disabled={active} onClick={() => setCustom(true)}>
+            <Settings2 size={14} strokeWidth={1.5} aria-hidden="true" />
+            Custom
+          </Button>
+        </div>
+
+        <div className="focus-clock-wrap">
+          <svg
+            width="220"
+            height="220"
+            viewBox="0 0 220 220"
+            className="absolute inset-0 -rotate-90"
+            aria-hidden="true"
+          >
+            <circle
+              cx="110"
+              cy="110"
+              r={radius}
+              fill="none"
+              stroke="var(--hairline)"
+              strokeWidth="2"
+            />
+            <circle
+              cx="110"
+              cy="110"
+              r={radius}
+              fill="none"
+              stroke="var(--accent)"
+              strokeWidth="2"
+              strokeDasharray={circumference}
+              strokeDashoffset={dashOffset}
+            />
+          </svg>
+          <div className="focus-clock-readout">
+            <span>{state.phase === 'focus' ? 'Focus' : 'Break'}</span>
+            <strong>{formatTimer(left)}</strong>
+          </div>
+        </div>
+
+        <div className="focus-actions">
+          <Button size="lg" variant="primary" onClick={state.toggle}>
+            {running ? <Pause size={16} strokeWidth={1.5} /> : <Play size={16} strokeWidth={1.5} />}
+            {running ? 'Pause' : active ? 'Resume' : 'Start'}
+          </Button>
+          <Button size="lg" variant="secondary" onClick={state.reset}>
+            <RotateCcw size={16} strokeWidth={1.5} />
+            Reset
+          </Button>
+        </div>
+
+        <div className="mx-auto w-full max-w-[300px]">
+          <Field label="Tag a course">
+            <Select
+              value={tagged?.id ?? ''}
+              disabled={active}
+              onChange={e => state.setCourse(e.target.value || null)}
+            >
+              <option value="">No course</option>
+              {courses.map(course => (
+                <option key={course.id} value={course.id}>
+                  {course.code} · {course.name}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        </div>
+
+        {state.error && <Notice>{state.error}</Notice>}
+      </section>
+
+      <section className="flex flex-col gap-3">
+        <div className="section-head">
+          <div>
+            <h2>Completed sessions</h2>
+            <p>Saved locally on this device.</p>
+          </div>
+        </div>
+        {!sessions.length ? (
+          <div className="empty">
+            <Timer size={18} strokeWidth={1.5} aria-hidden="true" />
+            <h3>No completed sessions</h3>
+            <p>Finished focus intervals appear here.</p>
+          </div>
+        ) : (
+          <div>
+            {[...sessions]
+              .sort((a, b) => b.completedAt - a.completedAt)
+              .map(session => (
+                <div className="history-row" key={session.id}>
+                  <Check size={16} strokeWidth={1.5} className="text-accent shrink-0" aria-hidden="true" />
+                  <div className="min-w-0">
+                    <div className="text-sm font-medium text-ink">
+                      {courses.find(course => course.id === session.courseId)?.code ?? 'Focus session'}
+                    </div>
+                    <small>{new Date(session.completedAt).toLocaleString()}</small>
+                  </div>
+                  <span className="inline-flex items-center gap-1">
+                    <Clock3 size={13} strokeWidth={1.5} aria-hidden="true" />
+                    {session.focusSeconds / 60} min
+                  </span>
+                </div>
+              ))}
+          </div>
+        )}
+      </section>
+
+      {custom && (
+        <Modal title="Custom Pomodoro" description="Set focus and break durations." close={() => setCustom(false)}>
+          <SaveForm
+            close={() => setCustom(false)}
+            onSave={async data => state.configure(Number(data.get('focus')), Number(data.get('rest')))}
+          >
+            <div className="input-grid">
+              <Field label="Focus minutes">
+                <Input name="focus" type="number" required min="1" max="180" defaultValue={state.focusMinutes} />
+              </Field>
+              <Field label="Break minutes">
+                <Input name="rest" type="number" required min="1" max="90" defaultValue={state.breakMinutes} />
+              </Field>
+            </div>
+          </SaveForm>
+        </Modal>
+      )}
+    </div>
+  )
 }
