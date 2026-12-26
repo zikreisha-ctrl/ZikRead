@@ -5,13 +5,13 @@ import {
   ArrowLeft,
   ArrowUp,
   Brain,
+  DotsSixVertical,
   Eye,
-  GripVertical,
-  Layers3,
-  Mic,
+  Microphone,
   Plus,
-  Square,
-} from 'lucide-react'
+  Stack,
+  Stop,
+} from '@phosphor-icons/react'
 import { Dialog, DialogDescription, DialogOverlay, DialogPortal, DialogTitle } from '@/components/ui/dialog'
 import { Dialog as DialogPrimitive } from 'radix-ui'
 import { Button } from '@/components/ui/button'
@@ -410,7 +410,7 @@ function BlankTest({
                 setPeeked(true)
               }}
             >
-              <Eye size={18} strokeWidth={1.5} aria-hidden="true" />
+              <Eye size={18} weight="regular" aria-hidden="true" />
             </Button>
 
             {stage === 'listen' && (
@@ -422,7 +422,7 @@ function BlankTest({
                 title="Finish and grade (Space)"
                 onClick={() => void finish.current()}
               >
-                <Square size={18} strokeWidth={1.5} aria-hidden="true" />
+                <Stop size={18} weight="fill" aria-hidden="true" />
               </Button>
             )}
 
@@ -585,7 +585,7 @@ function Results({
               finally { setBusy(false) }
             }}
           >
-            <Layers3 size={15} strokeWidth={1.5} aria-hidden="true" /> Log to FSRS Deck
+            <Stack size={15} weight="regular" aria-hidden="true" /> Log to FSRS Deck
           </Button>
         )}
         <Button type="button" variant="ghost" disabled={loading} onClick={clear}>
@@ -736,7 +736,7 @@ function StudyPassage({
       <section className={`speech-study${target ? ' speech-study-hidden' : ''}`} aria-label="Passage study view">
         <div className="recall-toolbar">
           <Button type="button" variant="ghost" size="sm" onClick={back}>
-            <ArrowLeft size={15} strokeWidth={1.5} aria-hidden="true" /> Passages
+            <ArrowLeft size={15} weight="regular" aria-hidden="true" /> Passages
           </Button>
           <Button type="button" variant="secondary" size="sm" onClick={edit}>
             Edit passage
@@ -777,7 +777,7 @@ function StudyPassage({
             disabled={!passage.text.trim() || loading}
             onClick={() => void begin({ text: passage.text, rubric: passage.concepts, partial: false })}
           >
-            <Mic size={16} strokeWidth={1.5} aria-hidden="true" />{' '}
+            <Microphone size={16} weight="regular" aria-hidden="true" />{' '}
             {loading ? 'Loading Whisper…' : 'Start Blank-Screen Test'}
           </Button>
         </div>
@@ -815,16 +815,28 @@ function orderedSort(a: Passage, b: Passage, sort: Sort) {
   return a.position - b.position || a.id.localeCompare(b.id)
 }
 
-export function MemorizeLibrary({ data, initialCourse }: { data: Workspace; initialCourse?: string }) {
+export function MemorizeLibrary({
+  data,
+  initialCourse,
+  initialPassageId,
+}: {
+  data: Workspace
+  initialCourse?: string
+  initialPassageId?: string
+}) {
   const passages = useLiveQuery(() => db.memorize_passages.toArray())
   const decks = useLiveQuery(() => db.srs_decks.toArray(), [], [])
-  const [view, setView] = useState(() => new URLSearchParams(location.search).get('passage') ?? '')
+  const [view, setView] = useState(() => initialPassageId || new URLSearchParams(location.search).get('passage') || '')
   const [editing, setEditing] = useState<'add' | 'edit'>()
   const [sort, setSort] = useState<Sort>('custom')
   const [courseFilter, setCourseFilter] = useState('')
   const [reorderError, setReorderError] = useState('')
   const [dragging, setDragging] = useState<string>()
   const selected = passages?.find(row => row.id === view)
+
+  useEffect(() => {
+    if (initialPassageId) setView(initialPassageId)
+  }, [initialPassageId])
 
   function open(id: string) {
     setView(id)
@@ -905,7 +917,7 @@ export function MemorizeLibrary({ data, initialCourse }: { data: Workspace; init
               </Field>
             </div>
             <Button type="button" variant="primary" size="md" onClick={() => setEditing('add')}>
-              <Plus size={16} strokeWidth={1.5} aria-hidden="true" /> New passage
+              <Plus size={16} weight="regular" aria-hidden="true" /> New passage
             </Button>
           </div>
 
@@ -958,7 +970,7 @@ export function MemorizeLibrary({ data, initialCourse }: { data: Workspace; init
                         title="Drag to reorder"
                         aria-hidden="true"
                       >
-                        <GripVertical size={16} strokeWidth={1.5} />
+                        <DotsSixVertical size={16} weight="regular" />
                       </span>
                     )}
                     <button type="button" className="speech-open" onClick={() => open(row.id)}>

@@ -25,6 +25,12 @@ export interface GradeScale { id: 'university'; bands: GradeBand[] }
 
 export type Priority = 'high' | 'medium' | 'low'
 export interface Subtask { id: string; name: string; completed: boolean }
+export interface LinkedResource {
+  kind: 'course' | 'notebook' | 'exercise' | 'deck' | 'memorize'
+  id: string
+  label: string
+  page?: number
+}
 export interface Assignment {
   id: string
   courseId: string
@@ -33,6 +39,7 @@ export interface Assignment {
   priority: Priority
   completed: boolean
   subtasks: Subtask[]
+  linkedResource?: LinkedResource
 }
 
 export interface TimetableEntry {

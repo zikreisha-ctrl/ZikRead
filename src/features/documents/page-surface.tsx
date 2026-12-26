@@ -4,6 +4,7 @@ import type { TextLayer, PDFDocumentProxy, RenderTask } from 'pdfjs-dist'
 import { db } from '@/db/dexie'
 import { canvasBlob, releaseCanvas, renderPdfBitmap, renderPhoto } from './bitmap'
 import { InkLayer } from './ink-layer'
+import type { InkAction, InkStyle } from './ink-history'
 import { contentDensity, type Annotation, type DocumentPage, type Point, type Region, type Tool } from './model'
 import { recognizePage } from './ocr'
 import { hydrateRichImages } from './rich'
@@ -48,15 +49,33 @@ function regionText(layer: HTMLElement, paper: DOMRect, polygon: Point[]) {
   return text.join(' ')
 }
 
-export function PageSurface({ docId, page, spec, pdf, tool, onRegion, onText, onDensity, onError }: {
+export function PageSurface({
+  docId,
+  page,
+  spec,
+  pdf,
+  tool,
+  inkStyle,
+  doubleTapUndo,
+  onRegion,
+  onText,
+  onDensity,
+  onInkAction,
+  onGestureUndo,
+  onError,
+}: {
   docId: string
   page: number
   spec: DocumentPage
   pdf?: PDFDocumentProxy
   tool: Tool
+  inkStyle?: InkStyle
+  doubleTapUndo?: boolean
   onRegion: (region: Region) => void
   onText: (page: number, point: Point) => void
   onDensity: (page: number, density: number) => void
+  onInkAction?: (page: number, action: InkAction) => void
+  onGestureUndo?: (page: number) => void
   onError: (error: unknown) => void
 }) {
   const surface = useRef<HTMLDivElement>(null)
@@ -199,8 +218,19 @@ export function PageSurface({ docId, page, spec, pdf, tool, onRegion, onText, on
           ))}
         </div>}
       </>}
-    <InkLayer docId={docId} page={page} aspect={aspect} tool={tool}
-      onRegion={select} onText={point => onText(page, point)} onError={onError} />
+    <InkLayer
+      docId={docId}
+      page={page}
+      aspect={aspect}
+      tool={tool}
+      inkStyle={inkStyle}
+      doubleTapUndo={doubleTapUndo}
+      onRegion={select}
+      onText={point => onText(page, point)}
+      onInkAction={onInkAction}
+      onGestureUndo={onGestureUndo}
+      onError={onError}
+    />
     {(status || ocrError) && <span className="doc-page-feedback" role="status">{ocrError || status}</span>}
   </div>
 }

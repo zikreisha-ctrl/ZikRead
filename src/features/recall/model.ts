@@ -8,6 +8,7 @@ export interface DeckSettings {
   reviewLimit: number
   learningSteps: Steps
   relearningSteps: Steps
+  learnAheadMinutes?: number
   burySiblings: boolean
   leechThreshold: number
 }
@@ -53,6 +54,7 @@ export interface RecallCard {
   suspended: boolean
   buriedUntil: number
   leech: boolean
+  flag?: number
 }
 
 export type CardChange = { before: RecallCard; afterVersion: string; after: RecallCard }

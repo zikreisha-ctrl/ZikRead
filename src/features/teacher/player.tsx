@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ChevronDown, ChevronUp, FileText, Pause, Play, Repeat } from 'lucide-react'
+import { CaretDown, CaretUp, FileText, Pause, Play, Repeat } from '@phosphor-icons/react'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
 import WaveSurfer from 'wavesurfer.js'
 import Regions from 'wavesurfer.js/dist/plugins/regions.esm.js'
@@ -308,7 +308,7 @@ export function TeacherPlayer({ record, page, pdf }: { record: DocumentRecord; p
           onClick={isPlaying ? pause : play}
           disabled={!source}
         >
-          {isPlaying ? <Pause size={16} strokeWidth={1.5} /> : <Play size={16} strokeWidth={1.5} />}
+          {isPlaying ? <Pause size={16} weight="fill" aria-hidden="true" /> : <Play size={16} weight="fill" aria-hidden="true" />}
         </Button>
 
         <div className="teacher-scrubber-wrap">
@@ -349,7 +349,7 @@ export function TeacherPlayer({ record, page, pdf }: { record: DocumentRecord; p
               disabled={!current?.ready}
               onClick={() => setLoop(!loop)}
             >
-              <Repeat size={15} strokeWidth={1.5} className={loop ? 'text-accent' : undefined} />
+              <Repeat size={15} weight={loop ? 'bold' : 'regular'} className={loop ? 'text-accent' : undefined} aria-hidden="true" />
             </Button>
 
             <Button
@@ -363,7 +363,7 @@ export function TeacherPlayer({ record, page, pdf }: { record: DocumentRecord; p
                 setScript(true)
               }}
             >
-              <FileText size={15} strokeWidth={1.5} />
+              <FileText size={15} weight="regular" aria-hidden="true" />
             </Button>
           </>
         )}
@@ -375,7 +375,7 @@ export function TeacherPlayer({ record, page, pdf }: { record: DocumentRecord; p
           aria-label={collapsed ? 'Expand audio bar' : 'Collapse audio bar'}
           onClick={() => setCollapsed(prev => !prev)}
         >
-          {collapsed ? <ChevronUp size={15} strokeWidth={1.5} /> : <ChevronDown size={15} strokeWidth={1.5} />}
+          {collapsed ? <CaretUp size={15} weight="regular" aria-hidden="true" /> : <CaretDown size={15} weight="regular" aria-hidden="true" />}
         </Button>
       </div>
 

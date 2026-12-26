@@ -37,4 +37,24 @@ describe('adaptive scroll', () => {
     expect(controller.speed(5, 200)).toBe(32)
     expect(controller.feedback({ page: 5, destination: 6, kind: 'skip' }, 101, 200)).toBe(38)
   })
+
+  it('scales velocity with setSpeedMultiplier while preserving per-page EMA speeds', () => {
+    const controller = new ScrollController()
+    controller.seed(2, 60)
+    expect(controller.speedMultiplier).toBe(1)
+    expect(controller.speed(2, 100)).toBe(60)
+
+    controller.setSpeedMultiplier(0.5)
+    expect(controller.speedMultiplier).toBe(0.5)
+    expect(controller.speed(2, 100)).toBe(30)
+
+    controller.setSpeedMultiplier(2.5)
+    expect(controller.speed(2, 100)).toBe(150)
+
+    // Clamps extreme multiplier inputs safely
+    controller.setSpeedMultiplier(10)
+    expect(controller.speedMultiplier).toBe(3)
+    controller.setSpeedMultiplier(0.01)
+    expect(controller.speedMultiplier).toBe(0.25)
+  })
 })

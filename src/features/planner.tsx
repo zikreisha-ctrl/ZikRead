@@ -1,7 +1,24 @@
 import { useEffect, useState, type CSSProperties } from 'react'
-import { CalendarDays, Check, ChevronLeft, ChevronRight, ClipboardList, Pencil, Plus, Trash2 } from 'lucide-react'
+import { useLiveQuery } from 'dexie-react-hooks'
+import {
+  ArrowUpRight,
+  BookOpen,
+  Brain,
+  CalendarBlank,
+  CaretLeft,
+  CaretRight,
+  Check,
+  ClipboardText,
+  FileText,
+  GraduationCap,
+  LinkSimple,
+  PencilSimple,
+  Plus,
+  Stack,
+  Trash,
+} from '@phosphor-icons/react'
 import { db, newId } from '@/db/dexie'
-import type { Assignment, Course, Priority, TimetableEntry } from '@/types/domain'
+import type { Assignment, Course, LinkedResource, Priority, TimetableEntry } from '@/types/domain'
 import { courseColor } from '@/theme/course-color'
 import { Empty, Field, formText, IconButton, Modal, Notice, requiredText, SaveForm, Select } from '@/components/shared'
 import { Badge } from '@/components/ui/badge'
@@ -46,21 +63,21 @@ export function Timetable({ courses, entries }: { courses: Course[]; entries: Ti
   const showNowLine = currentHourFloat >= first && currentHourFloat <= last
 
   return (
-    <section className="flex flex-col gap-4">
+    <section className="pogo-card flex flex-col gap-4">
       <div className="section-head">
         <div>
           <h2>Weekly timetable</h2>
           <p>Recurring class schedule for the active semester.</p>
         </div>
         <Button variant="primary" size="sm" disabled={!courses.length} onClick={() => setDraft('new')}>
-          <Plus size={14} strokeWidth={1.5} aria-hidden="true" /> Add class
+          <Plus size={14} weight="regular" aria-hidden="true" /> Add class
         </Button>
       </div>
 
       <div className="week-tools">
         <div className="row-actions">
-          <IconButton icon={ChevronLeft} label="Previous week" onClick={() => setWeek(week - 1)} />
-          <IconButton icon={ChevronRight} label="Next week" onClick={() => setWeek(week + 1)} />
+          <IconButton icon={CaretLeft} label="Previous week" onClick={() => setWeek(week - 1)} />
+          <IconButton icon={CaretRight} label="Next week" onClick={() => setWeek(week + 1)} />
           <Button variant="secondary" size="sm" onClick={() => setWeek(0)}>
             Today
           </Button>
@@ -71,7 +88,7 @@ export function Timetable({ courses, entries }: { courses: Course[]; entries: Ti
       </div>
 
       {!courses.length && (
-        <Empty icon={CalendarDays} title="No courses to schedule">
+        <Empty icon={CalendarBlank} title="No courses to schedule">
           Add a course before creating class meetings.
         </Empty>
       )}
@@ -228,7 +245,7 @@ export function Timetable({ courses, entries }: { courses: Course[]; entries: Ti
                   setDraft(null)
                 }}
               >
-                <Trash2 size={14} strokeWidth={1.5} /> Delete meeting
+                <Trash size={14} weight="regular" aria-hidden="true" /> Delete meeting
               </Button>
             )}
           </SaveForm>
@@ -267,14 +284,211 @@ const localDateTime = (timestamp: number) => {
   return new Date(timestamp - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
 }
 
+function ResourceIcon({ kind }: { kind: LinkedResource['kind'] }) {
+  if (kind === 'course') return <GraduationCap size={13} weight="regular" aria-hidden="true" />
+  if (kind === 'notebook') return <BookOpen size={13} weight="regular" aria-hidden="true" />
+  if (kind === 'exercise') return <FileText size={13} weight="regular" aria-hidden="true" />
+  if (kind === 'deck') return <Stack size={13} weight="regular" aria-hidden="true" />
+  return <Brain size={13} weight="regular" aria-hidden="true" />
+}
+
+function TaskFormModal({
+  draft,
+  courses,
+  defaultCourseId,
+  close,
+}: {
+  draft: Assignment | 'new'
+  courses: Course[]
+  defaultCourseId?: string
+  close: () => void
+}) {
+  const resources = useLiveQuery(async () => {
+    const [docs, decks, passages] = await Promise.all([
+      db.documents.toArray(),
+      db.srs_decks.toArray(),
+      db.memorize_passages.toArray(),
+    ])
+    return { docs, decks, passages }
+  })
+
+  const existing = draft === 'new' ? undefined : draft.linkedResource
+  const [linkKind, setLinkKind] = useState<'' | LinkedResource['kind']>(existing?.kind ?? '')
+  const [linkId, setLinkId] = useState(existing?.id ?? '')
+  const [linkPage, setLinkPage] = useState(existing?.page ? String(existing.page) : '')
+
+  const linkOptions = (() => {
+    if (linkKind === 'course') return courses.map(c => ({ id: c.id, label: `${c.code} · ${c.name}` }))
+    if (linkKind === 'notebook') {
+      return (resources?.docs ?? [])
+        .filter(d => d.docKind === 'notebook')
+        .map(d => ({ id: d.id, label: d.title, pages: d.pages.length }))
+    }
+    if (linkKind === 'exercise') {
+      return (resources?.docs ?? [])
+        .filter(d => d.docKind === 'exercise')
+        .map(d => ({ id: d.id, label: d.title, pages: d.pages.length }))
+    }
+    if (linkKind === 'deck') return (resources?.decks ?? []).map(d => ({ id: d.id, label: d.name }))
+    if (linkKind === 'memorize') return (resources?.passages ?? []).map(p => ({ id: p.id, label: p.title }))
+    return []
+  })()
+
+  return (
+    <Modal
+      title={draft === 'new' ? 'Add assignment' : 'Edit assignment'}
+      description="Set a deadline, priority, and optional link to a study resource."
+      close={close}
+    >
+      <SaveForm
+        close={close}
+        onSave={async data => {
+          const courseId = formText(data, 'course')
+          const dueAt = new Date(formText(data, 'due')).getTime()
+          if (!Number.isFinite(dueAt)) throw new Error('Enter a valid due date.')
+
+          let linkedResource: LinkedResource | undefined
+          if (linkKind && linkId) {
+            const chosen = linkOptions.find(opt => opt.id === linkId)
+            if (chosen) {
+              const parsedPage = linkPage.trim() ? Number(linkPage) : undefined
+              linkedResource = {
+                kind: linkKind,
+                id: chosen.id,
+                label: chosen.label,
+                page:
+                  (linkKind === 'notebook' || linkKind === 'exercise') &&
+                  parsedPage !== undefined &&
+                  Number.isInteger(parsedPage) &&
+                  parsedPage > 0
+                    ? parsedPage
+                    : undefined,
+              }
+            }
+          }
+
+          const fields = {
+            courseId,
+            name: requiredText(data, 'name', 'an assignment name'),
+            dueAt,
+            priority: formText(data, 'priority') as Priority,
+            linkedResource,
+          }
+          if (draft === 'new') {
+            await db.addCourseItem(db.assignments, { id: newId(), ...fields, completed: false, subtasks: [] })
+          } else {
+            await db.transaction('rw', [db.courses, db.assignments], async () => {
+              if (!(await db.courses.get(courseId))) throw new Error('This course was removed.')
+              if (!(await db.assignments.update(draft.id, fields))) {
+                throw new Error('This assignment was removed.')
+              }
+            })
+          }
+        }}
+      >
+        <Field label="Assignment name">
+          <Input name="name" defaultValue={draft === 'new' ? '' : draft.name} required maxLength={150} />
+        </Field>
+        <Field label="Course">
+          <Select name="course" required defaultValue={draft === 'new' ? (defaultCourseId || courses[0]?.id) : draft.courseId}>
+            {courses.map(course => (
+              <option value={course.id} key={course.id}>
+                {course.code} · {course.name}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        <div className="input-grid">
+          <Field label="Due date and time">
+            <Input
+              name="due"
+              type="datetime-local"
+              required
+              defaultValue={draft === 'new' ? localDateTime(Date.now() + 24 * 60 * 60 * 1000) : localDateTime(draft.dueAt)}
+            />
+          </Field>
+          <Field label="Priority">
+            <Select name="priority" defaultValue={draft === 'new' ? 'medium' : draft.priority}>
+              <option value="high">High</option>
+              <option value="medium">Medium</option>
+              <option value="low">Low</option>
+            </Select>
+          </Field>
+        </div>
+
+        {/* Cross-Link Study Resource */}
+        <div className="flex flex-col gap-3 border-t border-hairline pt-3">
+          <div className="flex items-center gap-1.5 text-xs font-medium text-ink-muted">
+            <LinkSimple size={14} weight="regular" aria-hidden="true" />
+            <span>Link study resource (optional)</span>
+          </div>
+          <div className="input-grid">
+            <Field label="Resource type">
+              <Select
+                aria-label="Linked resource type"
+                value={linkKind}
+                onChange={e => {
+                  setLinkKind(e.target.value as '' | LinkedResource['kind'])
+                  setLinkId('')
+                  setLinkPage('')
+                }}
+              >
+                <option value="">None</option>
+                <option value="course">Course</option>
+                <option value="notebook">Notebook</option>
+                <option value="exercise">Exercise</option>
+                <option value="deck">Flashcard Deck</option>
+                <option value="memorize">Memorize</option>
+              </Select>
+            </Field>
+
+            {linkKind && (
+              <Field label="Target item">
+                <Select
+                  aria-label="Linked resource item"
+                  value={linkId}
+                  onChange={e => setLinkId(e.target.value)}
+                >
+                  <option value="">Choose item…</option>
+                  {linkOptions.map(option => (
+                    <option key={option.id} value={option.id}>
+                      {option.label}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            )}
+
+            {(linkKind === 'notebook' || linkKind === 'exercise') && linkId && (
+              <Field label="Page # (optional)">
+                <Input
+                  aria-label="Linked page number"
+                  type="number"
+                  min={1}
+                  step={1}
+                  placeholder="1"
+                  value={linkPage}
+                  onChange={e => setLinkPage(e.target.value)}
+                />
+              </Field>
+            )}
+          </div>
+        </div>
+      </SaveForm>
+    </Modal>
+  )
+}
+
 export function Assignments({
   courses,
   assignments,
   initialCourse,
+  onOpenResource,
 }: {
   courses: Course[]
   assignments: Assignment[]
   initialCourse?: string
+  onOpenResource?: (resource: LinkedResource) => void
 }) {
   const [filter, setFilter] = useState(initialCourse ?? '')
   const [draft, setDraft] = useState<Assignment | 'new' | null>(null)
@@ -338,14 +552,14 @@ export function Assignments({
   const close = () => setDraft(null)
 
   return (
-    <section className="flex flex-col gap-4">
+    <section className="pogo-card flex flex-col gap-4">
       <div className="section-head">
         <div>
           <h2>Tasks</h2>
-          <p>Deadlines, priorities, and subtasks.</p>
+          <p>Deadlines, priorities, subtasks, and linked study materials.</p>
         </div>
         <Button variant="primary" size="sm" disabled={!courses.length} onClick={() => setDraft('new')}>
-          <Plus size={14} strokeWidth={1.5} aria-hidden="true" /> Assignment
+          <Plus size={14} weight="regular" aria-hidden="true" /> Assignment
         </Button>
       </div>
 
@@ -368,7 +582,7 @@ export function Assignments({
       {error && <Notice>{error}</Notice>}
 
       {!rows.length && !inlineAdding && (
-        <Empty icon={ClipboardList} title="No tasks yet">
+        <Empty icon={ClipboardText} title="No tasks yet">
           Assignments for the selected courses will appear here.
         </Empty>
       )}
@@ -390,7 +604,7 @@ export function Assignments({
                       void changeAssignment(row.id, () => ({ completed })).catch(() => {})
                     }}
                   />
-                  <Check aria-hidden="true" strokeWidth={2} />
+                  <Check aria-hidden="true" weight="bold" />
                 </label>
 
                 <div className="task-name">
@@ -409,6 +623,21 @@ export function Assignments({
                     <time className="font-mono-num" dateTime={new Date(row.dueAt).toISOString()}>
                       {shortDate(new Date(row.dueAt))}
                     </time>
+                    {row.linkedResource && (
+                      <button
+                        type="button"
+                        className="task-link-chip"
+                        aria-label={`Open linked ${row.linkedResource.kind}: ${row.linkedResource.label}${row.linkedResource.page ? `, page ${row.linkedResource.page}` : ''}`}
+                        onClick={() => onOpenResource?.(row.linkedResource!)}
+                      >
+                        <ResourceIcon kind={row.linkedResource.kind} />
+                        <span className="truncate max-w-[14rem]">{row.linkedResource.label}</span>
+                        {row.linkedResource.page && (
+                          <span className="font-mono-num text-ink-faint">p.{row.linkedResource.page}</span>
+                        )}
+                        <ArrowUpRight size={11} weight="regular" aria-hidden="true" />
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -417,8 +646,8 @@ export function Assignments({
                 </Badge>
 
                 <div className="row-actions">
-                  <IconButton icon={Pencil} label={`Edit ${row.name}`} onClick={() => setDraft(row)} />
-                  <IconButton icon={Trash2} label={`Delete ${row.name}`} onClick={() => setDeleting(row)} />
+                  <IconButton icon={PencilSimple} label={`Edit ${row.name}`} onClick={() => setDraft(row)} />
+                  <IconButton icon={Trash} label={`Delete ${row.name}`} onClick={() => setDeleting(row)} />
                 </div>
               </div>
 
@@ -444,7 +673,7 @@ export function Assignments({
                         </span>
                       </label>
                       <IconButton
-                        icon={Trash2}
+                        icon={Trash}
                         label={`Delete subtask ${task.name}`}
                         onClick={() => {
                           if (window.confirm(`Delete subtask “${task.name}”?`)) {
@@ -457,7 +686,7 @@ export function Assignments({
                     </div>
                   ))}
                   <Button size="xs" variant="ghost" onClick={() => setAddingSubtask(row)}>
-                    <Plus size={12} strokeWidth={1.5} aria-hidden="true" /> Add subtask
+                    <Plus size={12} weight="regular" aria-hidden="true" /> Add subtask
                   </Button>
                 </div>
               )}
@@ -465,7 +694,7 @@ export function Assignments({
           )
         })}
 
-        {/* Inline add ghost row (C3) */}
+        {/* Inline add ghost row */}
         {courses.length > 0 && (
           <div className="hairline-row">
             {inlineAdding ? (
@@ -492,7 +721,7 @@ export function Assignments({
                 className="flex w-full items-center gap-2 py-1 text-left text-sm text-ink-muted hover:text-ink"
                 onClick={() => setInlineAdding(true)}
               >
-                <Plus size={15} strokeWidth={1.5} aria-hidden="true" />
+                <Plus size={15} weight="regular" aria-hidden="true" />
                 <span>Add task</span>
               </button>
             )}
@@ -501,59 +730,12 @@ export function Assignments({
       </div>
 
       {draft && (
-        <Modal
-          title={draft === 'new' ? 'Add assignment' : 'Edit assignment'}
-          description="Set a deadline and priority for coursework."
+        <TaskFormModal
+          draft={draft}
+          courses={courses}
+          defaultCourseId={selected || courses[0]?.id}
           close={close}
-        >
-          <SaveForm
-            close={close}
-            onSave={async data => {
-              const courseId = formText(data, 'course')
-              const dueAt = new Date(formText(data, 'due')).getTime()
-              if (!Number.isFinite(dueAt)) throw new Error('Enter a valid due date.')
-              const fields = {
-                courseId,
-                name: requiredText(data, 'name', 'an assignment name'),
-                dueAt,
-                priority: formText(data, 'priority') as Priority,
-              }
-              if (draft === 'new') {
-                await db.addCourseItem(db.assignments, { id: newId(), ...fields, completed: false, subtasks: [] })
-              } else {
-                await db.transaction('rw', [db.courses, db.assignments], async () => {
-                  if (!(await db.courses.get(courseId))) throw new Error('This course was removed.')
-                  if (!(await db.assignments.update(draft.id, fields))) {
-                    throw new Error('This assignment was removed.')
-                  }
-                })
-              }
-            }}
-          >
-            <Field label="Assignment name">
-              <Input name="name" defaultValue={draft === 'new' ? '' : draft.name} required maxLength={150} />
-            </Field>
-            <Field label="Course">
-              <Select name="course" required defaultValue={draft === 'new' ? (selected || courses[0]?.id) : draft.courseId}>
-                {courses.map(course => (
-                  <option value={course.id} key={course.id}>
-                    {course.code} · {course.name}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-            <Field label="Due date and time">
-              <Input name="due" type="datetime-local" required defaultValue={draft === 'new' ? undefined : localDateTime(draft.dueAt)} />
-            </Field>
-            <Field label="Priority">
-              <Select name="priority" defaultValue={draft === 'new' ? 'medium' : draft.priority}>
-                <option value="high">High</option>
-                <option value="medium">Medium</option>
-                <option value="low">Low</option>
-              </Select>
-            </Field>
-          </SaveForm>
-        </Modal>
+        />
       )}
 
       {addingSubtask && (

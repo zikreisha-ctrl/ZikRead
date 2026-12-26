@@ -80,6 +80,9 @@ export class ZikReadDatabase extends Dexie {
       sync_notes: 'key',
       teacher_audio_cache: 'hash',
     }).upgrade(seedJournal)
+    this.version(5).stores({
+      documents: 'id, docKind, courseId',
+    })
     installJournal(this)
     this.srs_review_logs.hook('updating', () => { throw new Error('Review logs are append-only.') })
     this.srs_review_logs.hook('deleting', () => { throw new Error('Review logs are append-only.') })
@@ -119,7 +122,7 @@ export class ZikReadDatabase extends Dexie {
     return this.transaction('rw', [
       this.academic_years, this.semesters, this.courses, this.assessments,
       this.assignments, this.timetable_entries, this.pomodoro_sessions, this.srs_decks,
-      this.srs_notes, this.srs_cards, this.memorize_passages,
+      this.srs_notes, this.srs_cards, this.memorize_passages, this.documents,
     ], async () => {
       const semesterIds = kind === 'year'
         ? await this.semesters.where('yearId').equals(id).primaryKeys()
@@ -132,6 +135,9 @@ export class ZikReadDatabase extends Dexie {
         this.timetable_entries.where('courseId').anyOf(courseIds).delete(),
         this.pomodoro_sessions.where('courseId').anyOf(courseIds).delete(),
       ])
+      if (courseIds.length) {
+        await this.documents.where('courseId').anyOf(courseIds).modify({ courseId: undefined, folderName: undefined })
+      }
       const deckIds = await this.srs_decks.where('courseId').anyOf(courseIds).primaryKeys()
       await this.srs_notes.where('deckId').anyOf(deckIds).delete()
       await this.srs_cards.where('deckId').anyOf(deckIds).delete()

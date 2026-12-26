@@ -1,5 +1,33 @@
 {
   "skills": {
+    "21st": {
+      "commit": "f52b22843b9554c2629f29b1effee5f635ebe8db",
+      "computedHash": "936f9912856c3ec997d07abecca30c9f0913675c6e0642b43031d2969c964195",
+      "skillPath": "skills/21st/SKILL.md",
+      "source": "21st-dev/skill",
+      "sourceType": "github"
+    },
+    "21st-design-sync": {
+      "commit": "f52b22843b9554c2629f29b1effee5f635ebe8db",
+      "computedHash": "d70e17791930c263b13e7cb52c03eab8c04d19b5d0553340b6a670ac770f75da",
+      "skillPath": "skills/21st-design-sync/SKILL.md",
+      "source": "21st-dev/skill",
+      "sourceType": "github"
+    },
+    "21st-registry": {
+      "commit": "f52b22843b9554c2629f29b1effee5f635ebe8db",
+      "computedHash": "dffdbb485d3dd2eac6c414dec5b4b8622bfec34615d64c7f7d405b54da5db7b5",
+      "skillPath": "skills/21st-registry/SKILL.md",
+      "source": "21st-dev/skill",
+      "sourceType": "github"
+    },
+    "21st-video": {
+      "commit": "f52b22843b9554c2629f29b1effee5f635ebe8db",
+      "computedHash": "40c56918ee9234831f4deb21ce62037d1660dba164e6a711ab6f591721d662ac",
+      "skillPath": "skills/21st-video/SKILL.md",
+      "source": "21st-dev/skill",
+      "sourceType": "github"
+    },
     "tiptap": {
       "commit": "8761052823e614c62a789b5fd40321c816e95b7e",
       "computedHash": "75e80435dd1ff884dc0c7d20f06d593da95b10f836638631e7dc77b926905da3",

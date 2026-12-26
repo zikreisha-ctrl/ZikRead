@@ -1,21 +1,32 @@
 import { DefaultScheduler, Rating, State } from 'ts-fsrs'
 import type { Deck, DeckSettings, RecallCard, RecallEvent, ReviewEvent, Steps } from './model'
 
+export const DEFAULT_LEARN_AHEAD_MINUTES = 20
+
 export const defaultSettings: DeckSettings = {
-  newLimit: 20, reviewLimit: 200, learningSteps: ['1m', '10m'], relearningSteps: ['10m'],
-  burySiblings: true, leechThreshold: 8,
+  newLimit: 20,
+  reviewLimit: 200,
+  learningSteps: ['1m', '10m'],
+  relearningSteps: ['10m'],
+  learnAheadMinutes: DEFAULT_LEARN_AHEAD_MINUTES,
+  burySiblings: true,
+  leechThreshold: 8,
 }
 export const stateNames = ['New', 'Learning', 'Review', 'Relearning'] as const
 export const ratings = [
-  { grade: Rating.Again, label: 'Again' }, { grade: Rating.Hard, label: 'Hard' },
-  { grade: Rating.Good, label: 'Good' }, { grade: Rating.Easy, label: 'Easy' },
+  { grade: Rating.Again, label: 'Again' },
+  { grade: Rating.Hard, label: 'Hard' },
+  { grade: Rating.Good, label: 'Good' },
+  { grade: Rating.Easy, label: 'Easy' },
 ] as const
 
 export function schedulerFor(settings: DeckSettings) {
   return DefaultScheduler({
     version: 'FSRS-7',
-    learningSteps: settings.learningSteps, relearningSteps: settings.relearningSteps,
-    allowModelOverride: false, enableFuzz: false,
+    learningSteps: settings.learningSteps,
+    relearningSteps: settings.relearningSteps,
+    allowModelOverride: false,
+    enableFuzz: false,
   })
 }
 
@@ -29,11 +40,18 @@ export function parseSteps(value: string): Steps {
 
 export function checkedSettings(settings: DeckSettings) {
   for (const value of [settings.newLimit, settings.reviewLimit, settings.leechThreshold]) {
-    if (!Number.isInteger(value) || value < 0 || value > 9999) throw new Error('Enter whole-number limits from 0 to 9999.')
+    if (!Number.isInteger(value) || value < 0 || value > 9999) {
+      throw new Error('Enter whole-number limits from 0 to 9999.')
+    }
+  }
+  const learnAheadMinutes = settings.learnAheadMinutes ?? DEFAULT_LEARN_AHEAD_MINUTES
+  if (!Number.isInteger(learnAheadMinutes) || learnAheadMinutes < 0 || learnAheadMinutes > 180) {
+    throw new Error('Enter a learn-ahead window between 0 and 180 minutes.')
   }
   if (typeof settings.burySiblings !== 'boolean') throw new Error('Invalid sibling burying setting.')
   return {
     ...settings,
+    learnAheadMinutes,
     learningSteps: parseSteps(settings.learningSteps.join(' ')),
     relearningSteps: parseSteps(settings.relearningSteps.join(' ')),
   }
@@ -68,8 +86,34 @@ export function deckPath(decks: Deck[], id: string) {
   return path
 }
 
-export function dueQueue(decks: Deck[], cards: RecallCard[], events: RecallEvent[], at: number, rootId: string) {
+export function isLearningState(state: State) {
+  return state === State.Learning || state === State.Relearning
+}
+
+export function queueCounts(queue: RecallCard[]) {
+  let newCount = 0
+  let learnCount = 0
+  let dueCount = 0
+  for (const card of queue) {
+    if (card.schedule.state === State.New) newCount++
+    else if (isLearningState(card.schedule.state)) learnCount++
+    else if (card.schedule.state === State.Review) dueCount++
+  }
+  return { newCount, learnCount, dueCount }
+}
+
+export function dueQueue(
+  decks: Deck[],
+  cards: RecallCard[],
+  events: RecallEvent[],
+  at: number,
+  rootId: string,
+  learnAheadMsOverride?: number,
+) {
   const paths = new Map(decks.map(deck => [deck.id, deckPath(decks, deck.id)]))
+  const rootDeck = decks.find(deck => deck.id === rootId)
+  const learnAheadMs = learnAheadMsOverride ?? ((rootDeck?.settings.learnAheadMinutes ?? DEFAULT_LEARN_AHEAD_MINUTES) * 60_000)
+
   const consumed = new Map<string, number>()
   const increment = (id: string, state: State) => {
     const key = `${id}/${state}`
@@ -81,9 +125,27 @@ export function dueQueue(decks: Deck[], cards: RecallCard[], events: RecallEvent
     if (state !== State.New && state !== State.Review) continue
     for (const deck of paths.get(review.deckId) ?? []) increment(deck.id, state)
   }
-  const rank = [2, 0, 1, 0]
-  return cards.filter(card => !card.suspended && card.buriedUntil <= at && +card.schedule.dueAt <= at)
-    .sort((a, b) => rank[a.schedule.state] - rank[b.schedule.state] || +a.schedule.dueAt - +b.schedule.dueAt || a.id.localeCompare(b.id))
+
+  // Authentic Anki priority:
+  // 0: Learning / Relearning due right now (<= at)
+  // 1: Review due right now (<= at)
+  // 2: New due right now (<= at)
+  // 3: Learning / Relearning within learn-ahead window (at < dueAt <= at + learnAheadMs)
+  function bucket(card: RecallCard) {
+    const { state, dueAt } = card.schedule
+    if (isLearningState(state)) return +dueAt <= at ? 0 : 3
+    if (state === State.Review) return 1
+    return 2
+  }
+
+  return cards
+    .filter(card => {
+      if (card.suspended || card.buriedUntil > at) return false
+      const due = +card.schedule.dueAt
+      if (isLearningState(card.schedule.state)) return due <= at + learnAheadMs
+      return due <= at
+    })
+    .sort((a, b) => bucket(a) - bucket(b) || +a.schedule.dueAt - +b.schedule.dueAt || a.id.localeCompare(b.id))
     .filter(card => {
       const path = paths.get(card.deckId)
       if (!path?.some(deck => deck.id === rootId)) return false
@@ -97,13 +159,20 @@ export function dueQueue(decks: Deck[], cards: RecallCard[], events: RecallEvent
 }
 
 export function intervalText(milliseconds: number) {
-  const parts: string[] = []
-  let remainder = milliseconds
-  for (const [unit, size] of [['d', 86_400_000], ['h', 3_600_000], ['m', 60_000]] as const) {
-    const count = Math.floor(remainder / size)
-    if (count) parts.push(`${count}${unit}`)
-    remainder %= size
+  const ms = Math.max(0, milliseconds)
+  const day = 86_400_000
+  const hour = 3_600_000
+  const minute = 60_000
+  if (ms >= day) return `${Math.round(ms / day)}d`
+  if (ms >= hour) {
+    const hrs = Math.floor(ms / hour)
+    const mins = Math.round((ms % hour) / minute)
+    return mins > 0 && hrs < 12 ? `${hrs}h ${mins}m` : `${Math.round(ms / hour)}h`
   }
-  if (remainder || !parts.length) parts.push(`${remainder / 1000}s`)
-  return parts.join(' ')
+  if (ms >= minute) {
+    const mins = Math.floor(ms / minute)
+    const secs = Math.round((ms % minute) / 1000)
+    return secs > 0 && mins < 10 ? `${mins}m ${secs}s` : `${Math.round(ms / minute)}m`
+  }
+  return `${Math.max(1, Math.round(ms / 1000))}s`
 }

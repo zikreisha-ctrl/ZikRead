@@ -27,11 +27,18 @@ export function useAutoScroll({
   const [stylus, setStylus] = useState(false)
   const [paused, setPaused] = useState(false)
   const [ready, setReady] = useState(false)
+  const [speedMultiplier, setSpeedMultiplierState] = useState(1)
   const toolLock = tool === 'Pen' || tool === 'Highlighter' || tool === 'Text Box'
   const locked = stylus || toolLock
   const drawingTool = useRef(false)
   const discardManual = useRef<() => void>(() => {})
   const lockedRef = useRef(false)
+
+  function setSpeedMultiplier(next: number) {
+    const applied = controller.setSpeedMultiplier(next)
+    setSpeedMultiplierState(applied)
+    return applied
+  }
 
   useEffect(() => {
     let live = true
@@ -222,5 +229,5 @@ export function useAutoScroll({
     setEnabled(value => !value)
   }
 
-  return { enabled, locked, paused, toggle, navigate }
+  return { enabled, locked, paused, speedMultiplier, setSpeedMultiplier, toggle, navigate }
 }

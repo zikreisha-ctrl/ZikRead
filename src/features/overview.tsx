@@ -1,5 +1,5 @@
 import type { CSSProperties } from 'react'
-import { ArrowUpRight, BookOpen, CalendarDays, Clock3, Plus, Target } from 'lucide-react'
+import { ArrowUpRight, BookOpen, CalendarBlank, Clock, Plus, Target } from '@phosphor-icons/react'
 import type { AcademicYear, Assessment, Assignment, Course, PomodoroSession, Semester } from '@/types/domain'
 import { assessmentProgress, formatNumber } from '@/lib/grades'
 import { courseColor } from '@/theme/course-color'
@@ -45,7 +45,7 @@ export function Overview({
         <div>
           {year && (
             <div className="page-header-meta">
-              <CalendarDays size={14} strokeWidth={1.5} aria-hidden="true" />
+              <CalendarBlank size={14} weight="regular" aria-hidden="true" />
               <span>
                 {year.name}
                 {semester && ` · ${semester.name}`}
@@ -56,17 +56,17 @@ export function Overview({
         </div>
         <div className="inline-actions">
           <Button variant="primary" size="md" onClick={onAdd}>
-            <Plus size={16} strokeWidth={1.5} aria-hidden="true" />
+            <Plus size={16} weight="regular" aria-hidden="true" />
             {semester ? 'Add course' : year ? 'Add semester' : 'Add year'}
           </Button>
           <Button variant="secondary" size="md" onClick={onSimulator}>
-            <Target size={16} strokeWidth={1.5} aria-hidden="true" />
-            CGPA simulator
+            <Target size={16} weight="regular" aria-hidden="true" />
+            Grades &amp; CGPA
           </Button>
         </div>
       </section>
 
-      <div className="overview-summary-strip" aria-label="Semester summary">
+      <div className="overview-summary-strip pogo-card-tight" aria-label="Semester summary">
         <span>
           <strong>{courses.length}</strong>courses
         </span>
@@ -85,12 +85,12 @@ export function Overview({
       </div>
 
       <div className="overview-grid">
-        <section className="flex flex-col">
+        <section className="pogo-card flex flex-col">
           <div className="section-head">
             <h2>Courses</h2>
             {semester && (
               <Button size="sm" variant="ghost" onClick={onAdd}>
-                <Plus size={14} strokeWidth={1.5} aria-hidden="true" />
+                <Plus size={14} weight="regular" aria-hidden="true" />
                 Add course
               </Button>
             )}
@@ -110,7 +110,7 @@ export function Overview({
                     key={course.id}
                     type="button"
                     onClick={() => openCourse(course)}
-                    className="group flex w-full flex-col gap-2 border-b border-hairline py-3.5 px-1 text-left transition-colors duration-quiet ease-quiet hover:bg-surface-hover"
+                    className="pogo-tactile-row group flex w-full flex-col gap-2 border-b border-hairline py-3.5 px-2 text-left last:border-b-0"
                   >
                     <div className="flex items-center justify-between gap-3">
                       <div className="flex min-w-0 items-center gap-2.5">
@@ -121,7 +121,7 @@ export function Overview({
                         <span className="font-mono-num text-xs text-ink-muted shrink-0">
                           {course.code}
                         </span>
-                        <span className="truncate text-sm font-medium text-ink">
+                        <span className="truncate font-display text-sm font-semibold text-ink">
                           {course.name}
                         </span>
                       </div>
@@ -131,8 +131,8 @@ export function Overview({
                         </span>
                         <ArrowUpRight
                           size={15}
-                          strokeWidth={1.5}
-                          className="text-ink-faint transition-colors duration-quiet ease-quiet group-hover:text-ink"
+                          weight="regular"
+                          className="text-ink-faint transition-colors duration-150 group-hover:text-accent"
                           aria-hidden="true"
                         />
                       </div>
@@ -145,7 +145,7 @@ export function Overview({
                         <Progress
                           aria-label={`${course.code} carry marks`}
                           value={pct}
-                          className="h-0.5"
+                          className="h-1.5"
                         />
                       </div>
                     </div>
@@ -175,8 +175,8 @@ export function Overview({
           )}
         </section>
 
-        <aside className="flex flex-col gap-6">
-          <section className="flex flex-col">
+        <aside className="flex flex-col gap-5">
+          <section className="pogo-card flex flex-col">
             <div className="section-head">
               <h2>Upcoming deadlines</h2>
               <Button variant="ghost" size="sm" onClick={onAssignments}>
@@ -193,7 +193,7 @@ export function Overview({
                       type="button"
                       key={row.id}
                       onClick={onAssignments}
-                      className="hairline-row text-left"
+                      className="hairline-row pogo-tactile-row text-left"
                     >
                       <div className="flex min-w-0 items-center gap-2.5">
                         <span
@@ -219,14 +219,14 @@ export function Overview({
             )}
           </section>
 
-          <section className="flex items-center justify-between border-t border-hairline pt-4">
-            <div className="flex items-center gap-2 text-sm text-ink-muted">
-              <Clock3 size={16} strokeWidth={1.5} aria-hidden="true" />
+          <section className="pogo-card-tight flex items-center justify-between">
+            <div className="flex items-center gap-2 text-sm font-medium text-ink">
+              <Clock size={17} weight="fill" className="text-accent" aria-hidden="true" />
               <span>Focus timer</span>
             </div>
-            <Button variant="ghost" size="sm" onClick={onTimer}>
+            <Button variant="secondary" size="sm" onClick={onTimer}>
               Open
-              <ArrowUpRight size={14} strokeWidth={1.5} aria-hidden="true" />
+              <ArrowUpRight size={14} weight="regular" aria-hidden="true" />
             </Button>
           </section>
         </aside>

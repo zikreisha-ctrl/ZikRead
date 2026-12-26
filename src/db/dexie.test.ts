@@ -56,4 +56,40 @@ describe('academic cascade deletes', () => {
     await expect(db.addCourseItem(db.assessments, { id: 'late', courseId: 'a', name: 'Exam', kind: 'final',
       weightPct: 100, max: 100, earned: null })).rejects.toThrow('removed')
   })
+
+  it('persists document course folders (unassigning on course delete) and task linked resources', async () => {
+    await db.documents.add({
+      id: 'doc-1',
+      docKind: 'notebook',
+      title: 'Lecture 1.pdf',
+      createdAt: 100,
+      pages: [{ width: 600, height: 800, density: 50 }],
+      courseId: 'a',
+      folderName: 'a · Course',
+    })
+    await db.assignments.add({
+      id: 'linked-task',
+      courseId: 'b',
+      name: 'Review page 3',
+      dueAt: 500,
+      priority: 'high',
+      completed: false,
+      subtasks: [],
+      linkedResource: { kind: 'notebook', id: 'doc-1', label: 'Lecture 1.pdf', page: 3 },
+    })
+
+    const savedTask = await db.assignments.get('linked-task')
+    expect(savedTask?.linkedResource).toEqual({
+      kind: 'notebook',
+      id: 'doc-1',
+      label: 'Lecture 1.pdf',
+      page: 3,
+    })
+
+    // Deleting course 'a' unassigns doc-1 instead of deleting user documents
+    await db.deleteAcademicContext('course', 'a')
+    const savedDoc = await db.documents.get('doc-1')
+    expect(savedDoc).toBeDefined()
+    expect(savedDoc?.courseId).toBeUndefined()
+  })
 })

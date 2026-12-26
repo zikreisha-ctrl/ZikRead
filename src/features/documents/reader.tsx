@@ -1,21 +1,28 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
 import {
   ArrowLeft,
   ArrowRight,
-  Download,
+  ArrowsIn,
+  ArrowsOut,
+  ArrowUUpLeft,
+  ArrowUUpRight,
+  Cursor,
+  DownloadSimple,
   Eraser,
+  FastForward,
   Headphones,
   Highlighter,
   Lasso,
   Minus,
-  MousePointer2,
+  Palette,
   Pause,
-  PenLine,
+  PenNib,
   Play,
   Plus,
-  Type,
+  Rewind,
+  TextT,
   X,
-} from 'lucide-react'
+} from '@phosphor-icons/react'
 import type { PDFDocumentLoadingTask, PDFDocumentProxy } from 'pdfjs-dist'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -23,6 +30,9 @@ import { Slider } from '@/components/ui/slider'
 import { Field, IconButton, Modal, Notice, SaveForm, Select, requiredText } from '@/components/shared'
 import { db, newId } from '@/db/dexie'
 import { removeBinary } from '@/storage/opfs'
+import { highlightColor, highlightOpacity } from './geometry'
+import { PageInkHistory, redoPageInk, undoPageInk, type InkAction, type InkStyle } from './ink-history'
+import { defaultInkSwatches, InkStylePopover, type InkSwatch } from './ink-picker'
 import {
   exerciseStatuses,
   type DocumentRecord,
@@ -41,28 +51,34 @@ const TeacherPlayer = lazy(() =>
 )
 
 const tools = [
-  { label: 'Read', icon: MousePointer2, key: 'r' },
-  { label: 'Pen', icon: PenLine, key: 'p' },
+  { label: 'Read', icon: Cursor, key: 'r' },
+  { label: 'Pen', icon: PenNib, key: 'p' },
   { label: 'Highlighter', icon: Highlighter, key: 'h' },
   { label: 'Eraser', icon: Eraser, key: 'e' },
   { label: 'Lasso', icon: Lasso, key: 'l' },
-  { label: 'Text Box', icon: Type, key: 't' },
+  { label: 'Text Box', icon: TextT, key: 't' },
 ] as const
 
-const inkSwatches = [
-  { id: 'ink', label: 'Charcoal ink', color: '#191817' },
-  { id: 'sage', label: 'Sage ink', color: '#3D6B59' },
-  { id: 'ochre', label: 'Ochre ink', color: '#B58A2E' },
-  { id: 'terracotta', label: 'Terracotta ink', color: '#B4432F' },
-] as const
+const swatchesStorageKey = 'zikread.ink-swatches'
+const doubleTapStorageKey = 'zikread.double-tap-undo'
 
-const strokeSizes = [
-  { id: 'thin', label: 'Thin stroke', dot: 4 },
-  { id: 'medium', label: 'Medium stroke', dot: 6 },
-  { id: 'bold', label: 'Bold stroke', dot: 8 },
-] as const
+function loadSwatches(): InkSwatch[] {
+  try {
+    const saved = JSON.parse(localStorage.getItem(swatchesStorageKey) ?? 'null')
+    if (Array.isArray(saved) && saved.length) return saved as InkSwatch[]
+  } catch { /* fallback to defaults */ }
+  return defaultInkSwatches
+}
 
-export function DocumentReader({ record, close }: { record: DocumentRecord; close: () => void }) {
+export function DocumentReader({
+  record,
+  initialPage,
+  close,
+}: {
+  record: DocumentRecord
+  initialPage?: number
+  close: () => void
+}) {
   const [pdf, setPdf] = useState<PDFDocumentProxy>()
   const [pdfError, setPdfError] = useState('')
   const [page, setPage] = useState(0)
@@ -70,15 +86,22 @@ export function DocumentReader({ record, close }: { record: DocumentRecord; clos
   const [teacher, setTeacher] = useState(false)
   const [notes, setNotes] = useState(false)
   const [tool, setTool] = useState<Tool>('Read')
-  const [inkOpen, setInkOpen] = useState(false)
-  // TODO(design): Custom ink swatch/stroke-width UI state is presentation-only; wiring per-stroke
-  // color/width into perfect-freehand outline math in src/features/documents/geometry.ts is deferred
-  // to preserve protected stroke math and Dexie annotation schema.
-  const [swatch, setSwatch] = useState<string>(inkSwatches[0].id)
-  const [strokeSize, setStrokeSize] = useState<string>(strokeSizes[1].id)
-  // TODO(design): useAutoScroll adapts speed internally via ScrollController without exposing a manual
-  // multiplier setter; the speed display/slider reflects presentational pacing while driving scroll.toggle.
-  const [displaySpeed, setDisplaySpeed] = useState(1)
+  const [inkOpen, setInkOpen] = useState(true)
+  const [pickerOpen, setPickerOpen] = useState(false)
+  const [fullScreen, setFullScreen] = useState(false)
+  const [edgeTapZones, setEdgeTapZones] = useState(true)
+  const [penStyle, setPenStyle] = useState<InkStyle>({ color: '#191817', strokeWidth: 6, opacity: 1 })
+  const [highlighterStyle, setHighlighterStyle] = useState<InkStyle>({
+    color: highlightColor,
+    strokeWidth: 26,
+    opacity: highlightOpacity,
+  })
+  const [swatches, setSwatches] = useState<InkSwatch[]>(loadSwatches)
+  const [doubleTapUndo, setDoubleTapUndo] = useState(
+    () => localStorage.getItem(doubleTapStorageKey) !== 'false',
+  )
+  const [historyVersion, setHistoryVersion] = useState(0)
+  const [toast, setToast] = useState('')
   const [chromeHidden, setChromeHidden] = useState(false)
   const [scrollPillDimmed, setScrollPillDimmed] = useState(false)
   const [region, setRegion] = useState<Region>()
@@ -93,11 +116,107 @@ export function DocumentReader({ record, close }: { record: DocumentRecord; clos
   const lastScrollTop = useRef(0)
   const density = useRef(new Map<number, number>())
   const scrollPillTimer = useRef<number | undefined>(undefined)
+  const toastTimer = useRef<number | undefined>(undefined)
+  const inkHistory = useRef(new PageInkHistory())
+  const appliedInitialPage = useRef(false)
 
   const isExercise = record.docKind === 'exercise'
+  const activeInkStyle = tool === 'Highlighter' ? highlighterStyle : penStyle
+
+  const showToast = useCallback((text: string) => {
+    setToast(text)
+    window.clearTimeout(toastTimer.current)
+    toastTimer.current = window.setTimeout(() => setToast(''), 1800)
+  }, [])
+
+  useEffect(() => () => window.clearTimeout(toastTimer.current), [])
+
   const reportError = useCallback((error: unknown) => {
     setNotice(error instanceof Error ? error.message : 'The document operation could not finish.')
   }, [])
+
+  function updateActiveStyle(patch: Partial<InkStyle>) {
+    if (tool === 'Highlighter') setHighlighterStyle(prev => ({ ...prev, ...patch }))
+    else setPenStyle(prev => ({ ...prev, ...patch }))
+  }
+
+  function addCustomSwatch(color: string) {
+    setSwatches(prev => {
+      if (prev.some(s => s.color.toUpperCase() === color.toUpperCase())) return prev
+      const next = [...prev, { id: newId(), label: `Custom ${color}`, color, custom: true }]
+      localStorage.setItem(swatchesStorageKey, JSON.stringify(next))
+      return next
+    })
+  }
+
+  function removeCustomSwatch(id: string) {
+    setSwatches(prev => {
+      const next = prev.filter(s => s.id !== id)
+      localStorage.setItem(swatchesStorageKey, JSON.stringify(next))
+      return next
+    })
+  }
+
+  function toggleDoubleTapUndo(enabled: boolean) {
+    setDoubleTapUndo(enabled)
+    localStorage.setItem(doubleTapStorageKey, enabled ? 'true' : 'false')
+  }
+
+  const handleInkAction = useCallback((targetPage: number, action: InkAction) => {
+    inkHistory.current.push(targetPage, action)
+    setHistoryVersion(v => v + 1)
+  }, [])
+
+  const handleUndo = useCallback(async (targetPage = current.current) => {
+    try {
+      const done = await undoPageInk(targetPage, inkHistory.current)
+      if (done) {
+        setHistoryVersion(v => v + 1)
+        showToast('Undone')
+      }
+    } catch (error) {
+      reportError(error)
+    }
+  }, [reportError, showToast])
+
+  const handleRedo = useCallback(async (targetPage = current.current) => {
+    try {
+      const done = await redoPageInk(targetPage, inkHistory.current)
+      if (done) {
+        setHistoryVersion(v => v + 1)
+        showToast('Redone')
+      }
+    } catch (error) {
+      reportError(error)
+    }
+  }, [reportError, showToast])
+
+  // Keyboard Undo/Redo + Escape full-screen
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      const target = event.target as HTMLElement | null
+      if (target?.closest('input, select, textarea, [contenteditable], [role="dialog"]')) return
+      if (event.key === 'Escape' && fullScreen) {
+        event.preventDefault()
+        setFullScreen(false)
+        setChromeHidden(false)
+        return
+      }
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'z') {
+        if (event.shiftKey) {
+          if (inkHistory.current.canRedo(current.current)) {
+            event.preventDefault()
+            void handleRedo(current.current)
+          }
+        } else if (inkHistory.current.canUndo(current.current)) {
+          event.preventDefault()
+          void handleUndo(current.current)
+        }
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [fullScreen, handleRedo, handleUndo])
 
   useEffect(() => {
     if (!record.pdfKey) return
@@ -166,12 +285,6 @@ export function DocumentReader({ record, close }: { record: DocumentRecord; clos
       frame = requestAnimationFrame(() => {
         frame = 0
         const top = container!.scrollTop
-        const delta = top - lastScrollTop.current
-        if (delta > 18 && top > 48) {
-          setChromeHidden(true)
-        } else if (delta < -10 || top <= 24) {
-          setChromeHidden(false)
-        }
         lastScrollTop.current = top
 
         const next = pageAt()
@@ -190,7 +303,7 @@ export function DocumentReader({ record, close }: { record: DocumentRecord; clos
       observer.disconnect()
       cancelAnimationFrame(frame)
     }
-  }, [pageAt, record.pages.length])
+  }, [fullScreen, pageAt, record.pages.length])
 
   useEffect(() => {
     if (!isExercise) return
@@ -203,14 +316,52 @@ export function DocumentReader({ record, close }: { record: DocumentRecord; clos
     return () => document.removeEventListener('selectionchange', selection)
   }, [isExercise, record.id])
 
-  function jump(next: number, kind: 'skip' | 'back' | 'navigation') {
+  const jump = useCallback((next: number, kind: 'skip' | 'back' | 'navigation') => {
     const target = Math.max(0, Math.min(record.pages.length - 1, next))
     scroll.navigate(target, kind)
-    const root = reader.current!
+    const root = reader.current
+    if (!root) return
     const destination = root.children[target]
     if (!destination) return
     root.scrollTop += destination.getBoundingClientRect().top - root.getBoundingClientRect().top - root.clientTop - 8
+    current.current = target
+    setPage(target)
     setPageInput(String(target + 1))
+  }, [record.pages.length, scroll])
+
+  // Apply deep-linked initialPage once when opening from a task link
+  useEffect(() => {
+    if (initialPage === undefined || appliedInitialPage.current) return
+    appliedInitialPage.current = true
+    const timer = window.setTimeout(() => jump(initialPage, 'navigation'), 40)
+    return () => window.clearTimeout(timer)
+  }, [initialPage, jump])
+
+  function handleViewportTap(event: ReactMouseEvent<HTMLDivElement>) {
+    if (tool !== 'Read') return
+    const sel = window.getSelection()
+    if (sel && !sel.isCollapsed && sel.toString().trim()) return
+    const target = event.target as HTMLElement | null
+    if (target?.closest('button, a, input, select, mark, [data-ink-kind="highlighter"]')) return
+
+    if (fullScreen) {
+      const rect = event.currentTarget.getBoundingClientRect()
+      const ratio = (event.clientX - rect.left) / Math.max(1, rect.width)
+      if (edgeTapZones && ratio < 0.18) {
+        if (page > 0) jump(page - 1, 'back')
+        return
+      }
+      if (edgeTapZones && ratio > 0.82) {
+        if (page < record.pages.length - 1) jump(page + 1, 'skip')
+        return
+      }
+      setChromeHidden(prev => !prev)
+      if (scrollPillDimmed) resetScrollPillHide()
+      return
+    }
+
+    if (chromeHidden) setChromeHidden(false)
+    if (scrollPillDimmed) resetScrollPillHide()
   }
 
   async function send(destination: StudyDestination) {
@@ -265,20 +416,30 @@ export function DocumentReader({ record, close }: { record: DocumentRecord; clos
     year: 'numeric',
   })
 
+  // historyVersion ensures re-render when undo/redo stack changes
+  void historyVersion
+  const canUndo = inkHistory.current.canUndo(page)
+  const canRedo = inkHistory.current.canRedo(page)
+
   return (
     <section
-      className="doc-reader"
+      className={fullScreen ? 'doc-reader doc-reader-fullscreen' : 'doc-reader'}
       aria-label={record.title}
-      onClick={() => {
-        if (chromeHidden) setChromeHidden(false)
-        if (scrollPillDimmed) resetScrollPillHide()
-      }}
     >
       <div className="doc-reader-chrome" data-hidden={chromeHidden ? 'true' : undefined}>
         <header className="doc-reader-header">
           <div className="doc-reader-top-row">
-            <Button type="button" variant="ghost" size="sm" onClick={close}>
-              <ArrowLeft size={15} strokeWidth={1.5} aria-hidden="true" /> Library
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                if (fullScreen) setFullScreen(false)
+                else close()
+              }}
+            >
+              <ArrowLeft size={15} weight="regular" aria-hidden="true" />
+              {fullScreen ? 'Exit full screen' : 'Library'}
             </Button>
 
             <div className="inline-actions">
@@ -316,12 +477,44 @@ export function DocumentReader({ record, close }: { record: DocumentRecord; clos
 
               <Button
                 type="button"
+                variant={fullScreen ? 'secondary' : 'ghost'}
+                size="sm"
+                aria-pressed={fullScreen}
+                aria-label={fullScreen ? 'Exit full screen' : 'Full Screen'}
+                onClick={() => {
+                  setFullScreen(prev => !prev)
+                  setChromeHidden(false)
+                }}
+              >
+                {fullScreen ? (
+                  <ArrowsIn size={15} weight="regular" aria-hidden="true" />
+                ) : (
+                  <ArrowsOut size={15} weight="regular" aria-hidden="true" />
+                )}
+                <span className="hidden sm:inline">{fullScreen ? 'Exit' : 'Full Screen'}</span>
+              </Button>
+
+              {fullScreen && (
+                <Button
+                  type="button"
+                  variant={edgeTapZones ? 'secondary' : 'ghost'}
+                  size="sm"
+                  aria-pressed={edgeTapZones}
+                  title="Tap left/right edges to turn pages"
+                  onClick={() => setEdgeTapZones(v => !v)}
+                >
+                  Edge taps
+                </Button>
+              )}
+
+              <Button
+                type="button"
                 variant={teacher ? 'secondary' : 'ghost'}
                 size="sm"
                 aria-expanded={teacher}
                 onClick={() => setTeacher(value => !value)}
               >
-                <Headphones size={15} strokeWidth={1.5} aria-hidden="true" />
+                <Headphones size={15} weight={teacher ? 'fill' : 'regular'} aria-hidden="true" />
                 Audio
               </Button>
               <Button type="button" variant="ghost" size="sm" onClick={() => setNotes(true)}>
@@ -334,28 +527,32 @@ export function DocumentReader({ record, close }: { record: DocumentRecord; clos
                 onClick={() => void exportPdf()}
                 disabled={busy}
               >
-                <Download size={15} strokeWidth={1.5} aria-hidden="true" /> Export PDF
+                <DownloadSimple size={15} weight="regular" aria-hidden="true" /> Export PDF
               </Button>
             </div>
           </div>
 
-          <h2 className="doc-reader-title" title={record.title}>
-            {record.title}
-          </h2>
+          {!fullScreen && (
+            <>
+              <h2 className="doc-reader-title" title={record.title}>
+                {record.title}
+              </h2>
 
-          <div className="doc-reader-meta">
-            <span className="course-dot" />
-            <span>{isExercise ? 'Exercise' : 'Notebook'}</span>
-            <span>·</span>
-            <span>{createdDate}</span>
-            <span>·</span>
-            <span className="font-mono-num">
-              {record.pages.length} {record.pages.length === 1 ? 'page' : 'pages'}
-            </span>
-          </div>
+              <div className="doc-reader-meta">
+                <span className="course-dot" />
+                <span>{isExercise ? 'Exercise' : 'Notebook'}</span>
+                <span>·</span>
+                <span>{createdDate}</span>
+                <span>·</span>
+                <span className="font-mono-num">
+                  {record.pages.length} {record.pages.length === 1 ? 'page' : 'pages'}
+                </span>
+              </div>
+            </>
+          )}
         </header>
 
-        {isExercise && (
+        {isExercise && !fullScreen && (
           <div className="doc-exercise-bar">
             <Select
               aria-label="Exercise status"
@@ -414,7 +611,7 @@ export function DocumentReader({ record, close }: { record: DocumentRecord; clos
         </Modal>
       )}
 
-      {isExercise && (
+      {isExercise && !fullScreen && (
         <div className="doc-selection-summary">
           {region ? (
             <>
@@ -437,18 +634,25 @@ export function DocumentReader({ record, close }: { record: DocumentRecord; clos
       {notice && <Notice>{notice}</Notice>}
       {pdfError && <Notice>{pdfError}</Notice>}
 
-      <div className={showScheme ? 'doc-split is-split' : 'doc-split'}>
+      <div className={showScheme && !fullScreen ? 'doc-split is-split' : 'doc-split'}>
         <div
           className="doc-viewport"
           ref={reader}
           tabIndex={0}
           role="region"
           aria-label="Document pages"
+          onClick={handleViewportTap}
           onKeyDown={event => {
             if (event.target !== event.currentTarget || event.metaKey || event.ctrlKey || event.altKey) return
             if (tool === 'Text Box' && event.key === 'Enter') {
               event.preventDefault()
               setTextBox({ page, point: [0.18, 0.18] })
+              return
+            }
+            if (event.key.toLowerCase() === 'f') {
+              event.preventDefault()
+              setFullScreen(v => !v)
+              setChromeHidden(false)
               return
             }
             const shortcut = tools.find(item => item.key === event.key.toLowerCase())
@@ -472,11 +676,15 @@ export function DocumentReader({ record, close }: { record: DocumentRecord; clos
                     spec={spec}
                     pdf={pdf}
                     tool={tool}
+                    inkStyle={activeInkStyle}
+                    doubleTapUndo={doubleTapUndo}
                     onRegion={next => {
                       if (isExercise) setRegion(next)
                     }}
                     onText={(at, point) => setTextBox({ page: at, point })}
                     onDensity={updateDensity}
+                    onInkAction={handleInkAction}
+                    onGestureUndo={targetPage => void handleUndo(targetPage)}
                     onError={reportError}
                   />
                 )}
@@ -488,7 +696,7 @@ export function DocumentReader({ record, close }: { record: DocumentRecord; clos
           ))}
         </div>
 
-        {showScheme && (
+        {showScheme && !fullScreen && (
           <aside className="doc-answer" id="answer-scheme" aria-label="Answer Scheme">
             <div>
               <h3>Answer Scheme</h3>
@@ -501,74 +709,140 @@ export function DocumentReader({ record, close }: { record: DocumentRecord; clos
         )}
       </div>
 
-      {/* Floating Auto-Scroll & Ink Pills (B2 & B3) */}
+      {/* Subtle Toast for Undo / Redo */}
+      {toast && (
+        <div className="reader-toast" role="status" aria-live="polite">
+          {toast}
+        </div>
+      )}
+
+      {/* Always-Visible Reader Pill & Pro Ink Toolbar */}
       <div
         className="reader-floating-dock"
         data-audio-open={teacher ? 'true' : undefined}
+        data-fullscreen={fullScreen ? 'true' : undefined}
+        data-chrome-hidden={fullScreen && chromeHidden ? 'true' : undefined}
         onClick={event => event.stopPropagation()}
       >
-        {(scroll.enabled || inkOpen) && (
-          <div
-            className="autoscroll-pill"
-            data-dimmed={scroll.enabled && scrollPillDimmed ? 'true' : undefined}
-            onPointerMove={resetScrollPillHide}
-            aria-label="Auto-scroll controls"
-          >
-            <button
-              type="button"
-              className="ink-pill-btn"
-              aria-label="Auto-scroll"
-              aria-pressed={scroll.enabled}
-              title={scroll.enabled ? 'Pause auto-scroll' : 'Start auto-scroll'}
-              onClick={() => {
-                scroll.toggle()
-                resetScrollPillHide()
-              }}
-            >
-              {scroll.enabled && !scroll.paused && !scroll.locked ? (
-                <Pause size={14} strokeWidth={1.5} aria-hidden="true" />
-              ) : (
-                <Play size={14} strokeWidth={1.5} aria-hidden="true" />
-              )}
-            </button>
-            <span className="font-mono-num text-xs text-ink-muted">{displaySpeed.toFixed(1)}x</span>
-            <div className="hidden w-20 sm:block">
-              <Slider
-                min={0.5}
-                max={2.5}
-                step={0.1}
-                value={[displaySpeed]}
-                thumbLabel="Auto-scroll pace"
-                onValueChange={([next]) => {
-                  setDisplaySpeed(next)
-                  resetScrollPillHide()
-                }}
-              />
-            </div>
-            <div className="flex items-center gap-0.5 sm:hidden">
-              <button
-                type="button"
-                className="ink-size-btn"
-                aria-label="Decrease scroll pace"
-                onClick={() => setDisplaySpeed(v => Math.max(0.5, Number((v - 0.25).toFixed(2))))}
-              >
-                <Minus size={12} strokeWidth={1.5} aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                className="ink-size-btn"
-                aria-label="Increase scroll pace"
-                onClick={() => setDisplaySpeed(v => Math.min(2.5, Number((v + 0.25).toFixed(2))))}
-              >
-                <Plus size={12} strokeWidth={1.5} aria-hidden="true" />
-              </button>
-            </div>
-            <span className="sr-only" id="doc-scroll-state" role="status">
-              {scroll.enabled ? (scroll.locked ? 'Paused for ink' : scroll.paused ? 'Paused' : 'Scrolling') : 'Off'}
-            </span>
-          </div>
+        {pickerOpen && inkOpen && (
+          <InkStylePopover
+            style={activeInkStyle}
+            swatches={swatches}
+            doubleTapUndo={doubleTapUndo}
+            onChangeStyle={updateActiveStyle}
+            onAddSwatch={addCustomSwatch}
+            onRemoveSwatch={removeCustomSwatch}
+            onToggleDoubleTapUndo={toggleDoubleTapUndo}
+            onClose={() => setPickerOpen(false)}
+          />
         )}
 
+        {/* Always-visible compact Auto-Scroll & Page Control Reader Pill */}
+        <div
+          className="autoscroll-pill"
+          data-dimmed={scroll.enabled && scrollPillDimmed ? 'true' : undefined}
+          onPointerMove={resetScrollPillHide}
+          onPointerEnter={resetScrollPillHide}
+          aria-label="Auto-scroll controls"
+        >
+          <button
+            type="button"
+            className="ink-pill-btn"
+            aria-label="Previous page"
+            title="Previous page (slower pace)"
+            disabled={page === 0}
+            onClick={() => {
+              jump(page - 1, 'back')
+              resetScrollPillHide()
+            }}
+          >
+            <Rewind size={14} weight="regular" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            className="ink-pill-btn"
+            aria-label="Auto-scroll"
+            aria-pressed={scroll.enabled}
+            title={scroll.enabled ? 'Pause auto-scroll' : 'Start auto-scroll'}
+            onClick={() => {
+              scroll.toggle()
+              resetScrollPillHide()
+            }}
+          >
+            {scroll.enabled && !scroll.paused && !scroll.locked ? (
+              <Pause size={14} weight="fill" aria-hidden="true" />
+            ) : (
+              <Play size={14} weight="fill" aria-hidden="true" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            className="ink-pill-btn"
+            aria-label="Next page"
+            title="Next page (faster pace)"
+            disabled={page >= record.pages.length - 1}
+            onClick={() => {
+              jump(page + 1, 'skip')
+              resetScrollPillHide()
+            }}
+          >
+            <FastForward size={14} weight="regular" aria-hidden="true" />
+          </button>
+
+          <span className="ink-pill-divider" aria-hidden="true" />
+
+          <button
+            type="button"
+            className="ink-size-btn"
+            aria-label="Decrease scroll pace"
+            title="Slower auto-scroll"
+            onClick={() => {
+              scroll.setSpeedMultiplier(Number((scroll.speedMultiplier - 0.25).toFixed(2)))
+              resetScrollPillHide()
+            }}
+          >
+            <Minus size={12} weight="regular" aria-hidden="true" />
+          </button>
+
+          <span className="font-mono-num min-w-[2.4rem] text-center text-xs text-ink-muted">
+            {scroll.speedMultiplier.toFixed(1)}x
+          </span>
+
+          <div className="hidden w-20 sm:block">
+            <Slider
+              min={0.25}
+              max={3}
+              step={0.05}
+              value={[scroll.speedMultiplier]}
+              thumbLabel="Auto-scroll pace"
+              onValueChange={([next]) => {
+                scroll.setSpeedMultiplier(next)
+                resetScrollPillHide()
+              }}
+            />
+          </div>
+
+          <button
+            type="button"
+            className="ink-size-btn"
+            aria-label="Increase scroll pace"
+            title="Faster auto-scroll"
+            onClick={() => {
+              scroll.setSpeedMultiplier(Number((scroll.speedMultiplier + 0.25).toFixed(2)))
+              resetScrollPillHide()
+            }}
+          >
+            <Plus size={12} weight="regular" aria-hidden="true" />
+          </button>
+
+          <span className="sr-only" id="doc-scroll-state" role="status">
+            {scroll.enabled ? (scroll.locked ? 'Paused for ink' : scroll.paused ? 'Paused' : 'Scrolling') : 'Off'}
+          </span>
+        </div>
+
+        {/* Pro Drawing Toolbar */}
         <div className="flex items-center gap-2">
           {inkOpen && (
             <div className="ink-pill backdrop-blur-sm" role="toolbar" aria-label="Ink tools">
@@ -583,44 +857,64 @@ export function DocumentReader({ record, close }: { record: DocumentRecord; clos
                   aria-pressed={tool === label}
                   onClick={() => setTool(label)}
                 >
-                  <Icon size={16} strokeWidth={1.5} aria-hidden="true" />
+                  <Icon size={16} weight={tool === label ? 'fill' : 'regular'} aria-hidden="true" />
                 </button>
               ))}
+
               <span className="ink-pill-divider" aria-hidden="true" />
+
+              {/* Undo / Redo per-page history buttons */}
+              <button
+                type="button"
+                className="ink-pill-btn"
+                aria-label="Undo ink"
+                title="Undo (Ctrl+Z)"
+                disabled={!canUndo}
+                onClick={() => void handleUndo(page)}
+              >
+                <ArrowUUpLeft size={15} weight="regular" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                className="ink-pill-btn"
+                aria-label="Redo ink"
+                title="Redo (Ctrl+Shift+Z)"
+                disabled={!canRedo}
+                onClick={() => void handleRedo(page)}
+              >
+                <ArrowUUpRight size={15} weight="regular" aria-hidden="true" />
+              </button>
+
+              <span className="ink-pill-divider" aria-hidden="true" />
+
+              {/* Quick Favorite Swatches */}
               <div className="flex items-center gap-1.5 px-1" role="group" aria-label="Ink color">
-                {inkSwatches.map(item => (
+                {swatches.slice(0, 5).map(item => (
                   <button
                     key={item.id}
                     type="button"
                     className="ink-swatch"
                     style={{ backgroundColor: item.color }}
                     aria-label={item.label}
-                    aria-pressed={swatch === item.id}
+                    aria-pressed={activeInkStyle.color.toUpperCase() === item.color.toUpperCase()}
                     title={item.label}
-                    onClick={() => setSwatch(item.id)}
+                    onClick={() => updateActiveStyle({ color: item.color })}
                   />
                 ))}
               </div>
-              <span className="ink-pill-divider" aria-hidden="true" />
-              <div className="flex items-center gap-0.5" role="group" aria-label="Stroke width">
-                {strokeSizes.map(item => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    className="ink-size-btn"
-                    aria-label={item.label}
-                    aria-pressed={strokeSize === item.id}
-                    title={item.label}
-                    onClick={() => setStrokeSize(item.id)}
-                  >
-                    <span
-                      className="rounded-full bg-current"
-                      style={{ width: item.dot, height: item.dot }}
-                      aria-hidden="true"
-                    />
-                  </button>
-                ))}
-              </div>
+
+              {/* Color Wheel / HSL / Opacity / Width Popover Trigger */}
+              <button
+                type="button"
+                className="ink-pill-btn"
+                aria-label="Ink color and stroke settings"
+                aria-expanded={pickerOpen}
+                aria-pressed={pickerOpen}
+                title="Color wheel, opacity & stroke width"
+                onClick={() => setPickerOpen(prev => !prev)}
+              >
+                <Palette size={16} weight={pickerOpen ? 'fill' : 'regular'} aria-hidden="true" />
+              </button>
             </div>
           )}
 
@@ -630,9 +924,14 @@ export function DocumentReader({ record, close }: { record: DocumentRecord; clos
             aria-label={inkOpen ? 'Hide ink tools' : 'Show ink tools'}
             aria-expanded={inkOpen}
             title={inkOpen ? 'Hide ink tools' : 'Ink tools'}
-            onClick={() => setInkOpen(prev => !prev)}
+            onClick={() => {
+              setInkOpen(prev => {
+                if (prev) setPickerOpen(false)
+                return !prev
+              })
+            }}
           >
-            {inkOpen ? <X size={16} strokeWidth={1.5} aria-hidden="true" /> : <PenLine size={16} strokeWidth={1.5} aria-hidden="true" />}
+            {inkOpen ? <X size={16} weight="regular" aria-hidden="true" /> : <PenNib size={16} weight="regular" aria-hidden="true" />}
           </button>
         </div>
       </div>
@@ -671,20 +970,24 @@ export function DocumentReader({ record, close }: { record: DocumentRecord; clos
         >
           <SaveForm
             close={() => setTextBox(undefined)}
-            onSave={data =>
-              db.annotations.add({
+            onSave={async data => {
+              const annotation = {
                 id: newId(),
                 docId: record.id,
                 page: textBox.page,
-                kind: 'text',
+                kind: 'text' as const,
                 at: textBox.point,
+                color: penStyle.color,
+                opacity: penStyle.opacity,
                 text: requiredText(data, 'note', 'a note')
                   .split('\n')
                   .flatMap(line => line.match(/.{1,32}/gu) ?? [''])
                   .slice(0, 5)
                   .join('\n'),
-              })
-            }
+              }
+              await db.annotations.add(annotation)
+              handleInkAction(textBox.page, { kind: 'add', annotations: [annotation] })
+            }}
           >
             <Field label="Note">
               <textarea name="note" rows={4} maxLength={150} required />

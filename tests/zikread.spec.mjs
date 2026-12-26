@@ -11,12 +11,16 @@ async function sample(page) {
   await page.goto('/');
   await page.getByRole('button', { name: 'Load example semester' }).click();
   await page.getByRole('button', { name: 'Load example', exact: true }).click();
-  await expect(page.getByRole('button', { name: /CS 301 Data Structures/ })).toBeVisible();
+  await expect(page.locator('main').getByRole('button', { name: /CS 301.*Data Structures/ })).toBeVisible();
 }
 
 async function navigate(page, name, mobile) {
-  if (mobile) await page.getByRole('button', { name: 'Open navigation' }).click();
-  await page.getByRole('navigation', { name: 'Workspace views' }).getByRole('button', { name, exact: true }).click();
+  if (mobile) {
+    await page.getByRole('button', { name: 'Open navigation' }).click();
+    await page.getByRole('dialog').getByRole('navigation', { name: 'Workspace views' }).getByRole('button', { name, exact: true }).click();
+  } else {
+    await page.getByRole('navigation', { name: 'Workspace views' }).getByRole('button', { name, exact: true }).click();
+  }
 }
 
 async function fits(page) {
@@ -48,7 +52,7 @@ test('grades, solver, and editable scale work across responsive layouts', async 
   await expect(page.getByText('Weights total 99%.')).toHaveCount(0);
   await fits(page);
 
-  await navigate(page, 'CGPA simulator', isMobile);
+  await navigate(page, 'Grades & CGPA', isMobile);
   await page.getByRole('spinbutton', { name: 'Target cumulative CGPA' }).fill('3.00');
   await page.getByRole('button', { name: 'Auto-Solve Needed Finals' }).click();
   await expect(page.getByText('Minimum combined final percentages applied.')).toBeVisible();
@@ -56,12 +60,12 @@ test('grades, solver, and editable scale work across responsive layouts', async 
   await expect(page.getByRole('slider', { name: 'What-if final for CS 301' })).toBeEnabled();
   await fits(page);
 
-  await page.getByRole('button', { name: 'Grade scale settings' }).click();
+  await page.getByRole('button', { name: 'Edit Grade Scale' }).click();
   await page.getByRole('spinbutton', { name: 'Minimum percent 1' }).fill('89');
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await page.reload();
-  await page.getByRole('button', { name: 'Grade scale settings' }).click();
+  await page.getByRole('button', { name: 'Edit Grade Scale' }).click();
   await expect(page.getByRole('spinbutton', { name: 'Minimum percent 1' })).toHaveValue('89');
   await page.keyboard.press('Escape');
   expect(errors).toEqual([]);
@@ -78,7 +82,7 @@ test('planner, theme, and daily focus survive navigation and reload', async ({ p
   await expect(page.getByText('Test lab')).toBeVisible();
   await fits(page);
 
-  await navigate(page, 'Assignments', isMobile);
+  await navigate(page, 'Tasks', isMobile);
   const task = page.getByRole('article').filter({ hasText: 'Analysis of sorting algorithms' });
   await task.getByRole('button', { name: 'Add subtask' }).click();
   await page.getByLabel('Subtask name').fill('Run benchmarks');
@@ -89,30 +93,37 @@ test('planner, theme, and daily focus survive navigation and reload', async ({ p
   await expect(page.getByRole('article')).toHaveCount(1);
 
   await page.clock.install();
-  await navigate(page, 'Focus timer', isMobile);
-  await page.getByRole('button', { name: 'Mute completion chime' }).click();
-  await page.getByLabel('Tag a course').selectOption({ label: 'CS 301 · Data Structures' });
-  await page.getByRole('button', { name: 'Custom' }).click();
+  if (isMobile) {
+    await page.getByRole('navigation', { name: 'Mobile navigation' }).getByRole('button', { name: /Focus timer/ }).click();
+  } else {
+    await page.getByRole('button', { name: 'Open focus timer' }).click();
+  }
+  const focusPanel = page.getByRole('dialog', { name: 'Focus timer panel' });
+  await focusPanel.getByRole('button', { name: 'Mute completion chime' }).click();
+  await focusPanel.getByLabel('Tag a course').selectOption({ label: 'CS 301 · Data Structures' });
+  await focusPanel.getByRole('button', { name: 'Custom' }).click();
   await page.getByLabel('Focus minutes').fill('1');
   await page.getByLabel('Break minutes').fill('1');
   await page.getByRole('button', { name: 'Save', exact: true }).click();
-  await page.getByRole('button', { name: 'Start mini Pomodoro' }).click();
+  await focusPanel.getByRole('button', { name: 'Start' }).click();
   await page.clock.runFor(5_000);
-  await navigate(page, 'Overview', isMobile);
-  await expect(page.getByRole('button', { name: 'Pause mini Pomodoro' })).toHaveText(/^00:5[0-6]$/);
+  await focusPanel.getByRole('button', { name: 'Close focus timer' }).click();
+  if (isMobile) {
+    await expect(page.getByRole('navigation', { name: 'Mobile navigation' }).getByRole('button', { name: /Focus timer 00:5[0-6]/ })).toBeVisible();
+  } else {
+    await expect(page.getByRole('button', { name: /Focus timer 00:5[0-6]/ })).toBeVisible();
+  }
   await page.reload();
-  await expect(page.getByRole('button', { name: 'Pause mini Pomodoro' })).toBeVisible();
   await page.clock.fastForward(56_000);
-  await navigate(page, 'Focus timer', isMobile);
+  await page.goto('/?view=focus');
   await expect(page.locator('.history-row')).toHaveCount(1);
   await expect(page.locator('.history-row')).toContainText('CS 301');
-  await expect(page.getByText('Break time')).toBeVisible();
+  await expect(page.getByText('Break time').first()).toBeVisible();
 
-  if (isMobile) await page.getByRole('button', { name: 'Open navigation' }).click();
-  await page.getByRole('button', { name: 'Switch to Warm Paper Light' }).click();
-  await expect(page.locator('html')).not.toHaveClass('dark');
+  await page.getByRole('button', { name: /Switch to (dark|light) theme/ }).click();
+  const afterToggle = await page.locator('html').getAttribute('data-theme');
   await page.reload();
-  await expect(page.locator('html')).not.toHaveClass('dark');
+  expect(await page.locator('html').getAttribute('data-theme')).toBe(afterToggle);
   expect(errors).toEqual([]);
 });
 
@@ -126,7 +137,7 @@ test('production app reloads offline and keeps local data', async ({ page, conte
   await context.setOffline(true);
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Semester overview' })).toBeVisible();
-  await expect(page.getByRole('button', { name: /CS 301 Data Structures/ })).toBeVisible();
+  await expect(page.locator('main').getByRole('button', { name: /CS 301.*Data Structures/ })).toBeVisible();
   await expect(page.getByRole('status', { name: /Offline/ })).toBeVisible();
   expect(errors).toEqual([]);
 });
@@ -140,7 +151,7 @@ test('a clean workspace supports creating and switching academic context', async
   await page.locator('main').getByRole('button', { name: 'Add semester' }).click();
   await page.getByLabel('Semester name').fill('Semester A');
   await page.getByRole('dialog').getByRole('button', { name: 'Add semester' }).click();
-  await page.locator('main').getByRole('button', { name: 'Add course' }).click();
+  await page.locator('main').getByRole('button', { name: 'Add course' }).first().click();
   await page.getByLabel('Code', { exact: true }).fill('BIO 101');
   await page.getByLabel('Name', { exact: true }).fill('Biology');
   await page.getByLabel('Credit hours').fill('4');
@@ -161,6 +172,6 @@ test('a clean workspace supports creating and switching academic context', async
   if (isMobile) await page.getByRole('button', { name: 'Open navigation' }).click();
   await page.getByRole('combobox', { name: 'Semester', exact: true }).selectOption({ label: 'Semester A' });
   if (isMobile) await page.getByRole('button', { name: 'Close', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Biology' })).toBeVisible();
+  await expect(page.locator('main').getByRole('button', { name: /BIO 101.*Biology/ })).toBeVisible();
   expect(errors).toEqual([]);
 });

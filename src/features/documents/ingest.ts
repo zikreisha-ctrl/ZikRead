@@ -147,7 +147,11 @@ async function onlineFile(url: string) {
   return { title, response }
 }
 
-export async function importDocument(docKind: DocKind, source: ImportSource) {
+export async function importDocument(
+  docKind: DocKind,
+  source: ImportSource,
+  meta?: { courseId?: string; folderName?: string },
+) {
   const savedKeys: string[] = []
   let title: string
   let pages: DocumentPage[]
@@ -191,8 +195,15 @@ export async function importDocument(docKind: DocKind, source: ImportSource) {
     }
     if (!pages.length || pages.length > maxPages) throw new Error('Choose a document with between 1 and 1,800 pages.')
     const record: DocumentRecord = {
-      id: newId(), docKind, title, createdAt: Date.now(), pages, pdfKey,
+      id: newId(),
+      docKind,
+      title,
+      createdAt: Date.now(),
+      pages,
+      pdfKey,
       status: docKind === 'exercise' ? 'Unattempted' : undefined,
+      courseId: meta?.courseId || undefined,
+      folderName: meta?.folderName || undefined,
     }
     await db.documents.add(record)
     return record

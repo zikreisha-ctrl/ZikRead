@@ -1,13 +1,13 @@
 import { useState, type FormEvent, type ReactNode } from 'react'
-import { CircleAlert, Plus, type LucideIcon } from 'lucide-react'
+import { Plus, WarningCircle, type Icon as PhosphorIcon, type IconWeight } from '@phosphor-icons/react'
 import { Button } from './ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from './ui/dialog'
 import { Select } from './ui/select'
 
 export { Select }
 
-export function IconButton({ icon: Icon, label, onClick, className, disabled }: {
-  icon: LucideIcon; label: string; onClick: () => void; className?: string; disabled?: boolean
+export function IconButton({ icon: Icon, label, onClick, className, disabled, weight = 'regular' }: {
+  icon: PhosphorIcon; label: string; onClick: () => void; className?: string; disabled?: boolean; weight?: IconWeight
 }) {
   return (
     <Button
@@ -20,7 +20,7 @@ export function IconButton({ icon: Icon, label, onClick, className, disabled }: 
       onClick={onClick}
       disabled={disabled}
     >
-      <Icon aria-hidden="true" size={16} strokeWidth={1.5} />
+      <Icon aria-hidden="true" size={16} weight={weight} />
     </Button>
   )
 }
@@ -30,20 +30,20 @@ export function Field({ label, children }: { label: string; children: ReactNode 
 }
 
 export function Notice({ children }: { children: ReactNode }) {
-  return <div className="notice" role="status"><CircleAlert aria-hidden="true" size={16} strokeWidth={1.5} />{children}</div>
+  return <div className="notice" role="status"><WarningCircle aria-hidden="true" size={16} weight="regular" />{children}</div>
 }
 
 export function Empty({ icon: Icon, title, children, action, onAction }: {
-  icon: LucideIcon; title: string; children?: ReactNode; action?: string; onAction?: () => void
+  icon: PhosphorIcon; title: string; children?: ReactNode; action?: string; onAction?: () => void
 }) {
   return (
     <div className="empty">
-      <Icon aria-hidden="true" size={18} strokeWidth={1.5} className="text-ink-muted" />
+      <Icon aria-hidden="true" size={20} weight="regular" className="text-ink-muted" />
       <h3>{title}</h3>
       {children && <p>{children}</p>}
       {action && (
         <Button type="button" variant="primary" size="md" className="mt-2" onClick={onAction}>
-          <Plus aria-hidden="true" size={16} strokeWidth={1.5} />{action}
+          <Plus aria-hidden="true" size={16} weight="regular" />{action}
         </Button>
       )}
     </div>

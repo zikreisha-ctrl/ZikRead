@@ -154,6 +154,17 @@ export async function manageCard(card: RecallCard, action: 'bury' | 'unbury' | '
   })
 }
 
+export async function flagCard(card: RecallCard, flag: number, database = db) {
+  return database.transaction('rw', [database.srs_cards, database.srs_review_logs], async () => {
+    const current = await database.srs_cards.get(card.id)
+    if (!current || current.version !== card.version) throw new Error('This card changed. Try again.')
+    const at = Date.now()
+    const change = patch(current, { flag: flag > 0 ? flag : undefined })
+    await database.srs_cards.put(change.after)
+    await database.srs_review_logs.add({ id: newId(), cardId: card.id, deckId: card.deckId, at, kind: 'manage', changes: [change] })
+  })
+}
+
 export async function undoReview(deckIds: string[], database = db) {
   return database.transaction('rw', [database.srs_cards, database.srs_review_logs], async () => {
     const events = await database.srs_review_logs.where('deckId').anyOf(deckIds).sortBy('at')

@@ -23,7 +23,7 @@ export function applyTheme(theme: Theme) {
   root.classList.toggle('dark', theme === 'dark')
   document
     .querySelector('meta[name="theme-color"]')
-    ?.setAttribute('content', theme === 'light' ? '#FAF9F6' : '#111110')
+    ?.setAttribute('content', theme === 'light' ? '#1EB89A' : '#0A1E24')
 }
 
 const ThemeContext = createContext<ThemeContextValue | null>(null)

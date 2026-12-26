@@ -2,25 +2,24 @@ import { lazy, Suspense, useEffect, useState, type CSSProperties } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import {
   BookOpen,
+  Books,
   Brain,
-  CalendarDays,
-  ClipboardList,
+  CalendarBlank,
+  CheckSquare,
   Cloud,
-  FileQuestion,
+  FileText,
   GraduationCap,
-  Layers3,
-  LayoutDashboard,
-  PanelLeftClose,
-  PanelLeftOpen,
+  House,
   Plus,
-  Settings2,
-  Target,
+  SidebarSimple,
+  SlidersHorizontal,
+  Stack,
   Timer,
-  Trash2,
-} from 'lucide-react'
+  Trash,
+} from '@phosphor-icons/react'
 import { db, newId, type Workspace } from '@/db/dexie'
 import { addExampleSemester } from '@/db/example'
-import type { Course } from '@/types/domain'
+import type { Course, LinkedResource } from '@/types/domain'
 import { courseColor } from '@/theme/course-color'
 import { AppShell, type MobileTabId } from '@/components/AppShell'
 import { Field, formText, IconButton, Modal, Notice, requiredText, SaveForm, Select } from '@/components/shared'
@@ -29,7 +28,7 @@ import { Input } from '@/components/ui/input'
 import { CourseGrades, GradeScaleModal, Simulator } from '@/features/grades'
 import { Overview } from '@/features/overview'
 import { Assignments, Timetable } from '@/features/planner'
-import { MiniTimer, Pomodoro } from '@/features/pomodoro'
+import { FocusTimerPanel, MiniTimer, Pomodoro } from '@/features/pomodoro'
 import { SyncSettings, watchSync } from '@/features/sync/settings'
 import { CollaborativeNotes } from '@/features/sync/notes'
 import '@/features/teacher/teacher.css'
@@ -39,15 +38,21 @@ const DocumentLibrary = lazy(() => import('@/features/documents/library').then(m
 const DeckLibrary = lazy(() => import('@/features/recall/decks').then(module => ({ default: module.DeckLibrary })))
 const MemorizeLibrary = lazy(() => import('@/features/recall/memorize').then(module => ({ default: module.MemorizeLibrary })))
 
-const navigation = [
-  { id: 'overview', label: 'Overview', icon: LayoutDashboard },
+export type StudyTab = 'notebooks' | 'exercises' | 'srs' | 'memorize'
+
+const studyTabs: ReadonlyArray<{ id: StudyTab; label: string; icon: typeof BookOpen }> = [
   { id: 'notebooks', label: 'Notebooks', icon: BookOpen },
-  { id: 'exercises', label: 'Exercises', icon: FileQuestion },
-  { id: 'srs', label: 'Review', icon: Layers3 },
+  { id: 'exercises', label: 'Exercises', icon: FileText },
+  { id: 'srs', label: 'Flashcards', icon: Stack },
   { id: 'memorize', label: 'Memorize', icon: Brain },
-  { id: 'assignments', label: 'Tasks', icon: ClipboardList },
-  { id: 'timetable', label: 'Timetable', icon: CalendarDays },
-  { id: 'simulator', label: 'CGPA simulator', icon: Target },
+]
+
+const navigation = [
+  { id: 'overview', label: 'Home', icon: House },
+  { id: 'study', label: 'Study', icon: Books },
+  { id: 'assignments', label: 'Tasks', icon: CheckSquare },
+  { id: 'timetable', label: 'Timetable', icon: CalendarBlank },
+  { id: 'simulator', label: 'Grades & CGPA', icon: GraduationCap },
   { id: 'focus', label: 'Focus timer', icon: Timer },
 ] as const
 
@@ -64,10 +69,22 @@ function readContext(): Context {
   }
 }
 
-function readView(): View {
-  const view = new URL(location.href).searchParams.get('view')
-  if (view === 'course') return 'course'
-  return navigation.find(item => item.id === view)?.id ?? 'overview'
+function readLocationState(): { view: View; studyTab: StudyTab } {
+  const params = new URL(location.href).searchParams
+  const rawView = params.get('view')
+  const rawTab = params.get('tab') as StudyTab | null
+  if (rawView === 'notebooks' || rawView === 'exercises' || rawView === 'srs' || rawView === 'memorize') {
+    return { view: 'study', studyTab: rawView }
+  }
+  if (rawView === 'study') {
+    const validTab = studyTabs.find(t => t.id === rawTab)?.id ?? 'notebooks'
+    return { view: 'study', studyTab: validTab }
+  }
+  if (rawView === 'grades') return { view: 'simulator', studyTab: 'notebooks' }
+  if (rawView === 'tasks') return { view: 'assignments', studyTab: 'notebooks' }
+  if (rawView === 'course') return { view: 'course', studyTab: 'notebooks' }
+  const matched = navigation.find(item => item.id === rawView)?.id ?? 'overview'
+  return { view: matched, studyTab: studyTabs.find(t => t.id === rawTab)?.id ?? 'notebooks' }
 }
 
 export function App() {
@@ -87,7 +104,7 @@ export function App() {
     <WorkspaceApp data={data} />
   ) : (
     <main className="loading">
-      <BookOpen size={18} strokeWidth={1.5} aria-hidden="true" />
+      <BookOpen size={20} weight="regular" aria-hidden="true" />
       <span>Loading workspace…</span>
     </main>
   )
@@ -95,11 +112,17 @@ export function App() {
 
 function WorkspaceApp({ data }: { data: Workspace }) {
   const [context, setContext] = useState(readContext)
-  const [view, setView] = useState(readView)
+  const [view, setView] = useState<View>(() => readLocationState().view)
+  const [studyTab, setStudyTab] = useState<StudyTab>(() => readLocationState().studyTab)
   const [dialog, setDialog] = useState<DialogState>(null)
   const [remove, setRemove] = useState<{ kind: ContextKind; id: string; name: string } | null>(null)
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem('zikread.rail') === 'collapsed')
   const [drawer, setDrawer] = useState(false)
+  const [focusOpen, setFocusOpen] = useState(false)
+  const [readerOpen, setReaderOpen] = useState(false)
+  const [deepLinkDoc, setDeepLinkDoc] = useState<{ id: string; page?: number; nonce: number }>()
+  const [deepLinkDeck, setDeepLinkDeck] = useState<{ id: string; nonce: number }>()
+  const [deepLinkPassage, setDeepLinkPassage] = useState<{ id: string; nonce: number }>()
   const [online, setOnline] = useState(navigator.onLine)
 
   const year = data.years.find(row => row.id === context.yearId) ?? data.years[0]
@@ -114,15 +137,36 @@ function WorkspaceApp({ data }: { data: Workspace }) {
   const activeNav = navigation.find(item => item.id === current)
   const add = () => setDialog(semester ? 'course' : year ? 'semester' : 'year')
 
-  function go(next: View) {
+  function go(next: View, nextStudyTab?: StudyTab) {
     setView(next)
+    if (nextStudyTab) setStudyTab(nextStudyTab)
     setDrawer(false)
+    if (next === 'focus') setFocusOpen(false)
     const url = new URL(location.href)
-    if (next === 'overview') url.searchParams.delete('view')
-    else url.searchParams.set('view', next)
+    url.searchParams.delete('tab')
+    if (next === 'overview') {
+      url.searchParams.delete('view')
+    } else if (next === 'study') {
+      const tab = nextStudyTab ?? studyTab
+      url.searchParams.set('view', 'study')
+      url.searchParams.set('tab', tab)
+    } else {
+      url.searchParams.set('view', next)
+    }
     if (url.href !== location.href) {
       history.pushState(null, '', url)
       window.scrollTo(0, 0)
+    }
+  }
+
+  function switchStudyTab(tab: StudyTab) {
+    setStudyTab(tab)
+    setDeepLinkDoc(undefined)
+    const url = new URL(location.href)
+    url.searchParams.set('view', 'study')
+    url.searchParams.set('tab', tab)
+    if (url.href !== location.href) {
+      history.replaceState(null, '', url)
     }
   }
 
@@ -130,6 +174,34 @@ function WorkspaceApp({ data }: { data: Workspace }) {
     const parent = data.semesters.find(item => item.id === row.semesterId)
     setContext({ yearId: parent?.yearId, semesterId: row.semesterId, courseId: row.id })
     go('course')
+  }
+
+  function openLinkedResource(resource: LinkedResource) {
+    const nonce = Date.now()
+    if (resource.kind === 'course') {
+      const target = data.courses.find(c => c.id === resource.id)
+      if (target) openCourse(target)
+      return
+    }
+    if (resource.kind === 'notebook') {
+      setDeepLinkDoc({ id: resource.id, page: resource.page ? Math.max(0, resource.page - 1) : undefined, nonce })
+      go('study', 'notebooks')
+      return
+    }
+    if (resource.kind === 'exercise') {
+      setDeepLinkDoc({ id: resource.id, page: resource.page ? Math.max(0, resource.page - 1) : undefined, nonce })
+      go('study', 'exercises')
+      return
+    }
+    if (resource.kind === 'deck') {
+      setDeepLinkDeck({ id: resource.id, nonce })
+      go('study', 'srs')
+      return
+    }
+    if (resource.kind === 'memorize') {
+      setDeepLinkPassage({ id: resource.id, nonce })
+      go('study', 'memorize')
+    }
   }
 
   useEffect(() => {
@@ -142,7 +214,11 @@ function WorkspaceApp({ data }: { data: Workspace }) {
 
   useEffect(() => {
     function onConnection() { setOnline(navigator.onLine) }
-    function onPop() { setView(readView()) }
+    function onPop() {
+      const next = readLocationState()
+      setView(next.view)
+      setStudyTab(next.studyTab)
+    }
     function onShortcut(event: KeyboardEvent) {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k' && !event.repeat) {
         event.preventDefault()
@@ -163,26 +239,30 @@ function WorkspaceApp({ data }: { data: Workspace }) {
 
   function openDialog(next: DialogState) {
     setDrawer(false)
+    setFocusOpen(false)
     setDialog(next)
   }
 
   const activeMobileTab: MobileTabId =
     current === 'overview' || current === 'course'
       ? 'overview'
-      : current === 'notebooks' || current === 'exercises'
-        ? 'notebooks'
-        : current === 'srs' || current === 'memorize'
-          ? 'srs'
+      : current === 'study'
+        ? 'study'
+        : current === 'focus'
+          ? 'focus'
           : current === 'assignments' || current === 'timetable'
-            ? 'assignments'
-            : 'more'
+            ? 'tasks'
+            : 'grades'
 
   function handleMobileTab(tab: MobileTabId) {
-    if (tab === 'more') {
-      setDrawer(true)
+    if (tab === 'focus') {
+      setFocusOpen(prev => !prev)
       return
     }
-    go(tab)
+    if (tab === 'overview') go('overview')
+    else if (tab === 'study') go('study')
+    else if (tab === 'tasks') go('assignments')
+    else if (tab === 'grades') go('simulator')
   }
 
   function renderNavContent(isCompact: boolean, isMobile: boolean) {
@@ -195,26 +275,35 @@ function WorkspaceApp({ data }: { data: Workspace }) {
             onClick={() => go('overview')}
             aria-label="ZikRead overview"
           >
-            <BookOpen size={18} strokeWidth={1.5} className="text-accent shrink-0" aria-hidden="true" />
+            <BookOpen size={18} weight="fill" className="text-accent shrink-0" aria-hidden="true" />
             <span>ZikRead</span>
           </button>
         )}
 
         <nav className="rail-nav" aria-label="Workspace views">
-          {navigation.map(item => (
-            <button
-              type="button"
-              key={item.id}
-              className="rail-nav-item"
-              title={item.label}
-              aria-label={item.label}
-              aria-current={current === item.id ? 'page' : undefined}
-              onClick={() => go(item.id)}
-            >
-              <item.icon size={18} strokeWidth={1.5} aria-hidden="true" />
-              <span>{item.label}</span>
-            </button>
-          ))}
+          {navigation.map(item => {
+            const isActive = item.id === 'focus' ? (current === 'focus' || focusOpen) : current === item.id
+            return (
+              <button
+                type="button"
+                key={item.id}
+                className="rail-nav-item"
+                title={item.label}
+                aria-label={item.label}
+                aria-current={current === item.id ? 'page' : undefined}
+                onClick={() => {
+                  if (item.id === 'focus' && !isMobile) {
+                    setFocusOpen(prev => !prev)
+                  } else {
+                    go(item.id)
+                  }
+                }}
+              >
+                <item.icon size={18} weight={isActive ? 'fill' : 'regular'} aria-hidden="true" />
+                <span>{item.label}</span>
+              </button>
+            )
+          })}
         </nav>
 
         {!isCompact && (
@@ -287,7 +376,7 @@ function WorkspaceApp({ data }: { data: Workspace }) {
               <div className="academic-delete">
                 {year && (
                   <IconButton
-                    icon={Trash2}
+                    icon={Trash}
                     label="Delete current year"
                     onClick={() => {
                       setDrawer(false)
@@ -297,7 +386,7 @@ function WorkspaceApp({ data }: { data: Workspace }) {
                 )}
                 {semester && (
                   <IconButton
-                    icon={Trash2}
+                    icon={Trash}
                     label="Delete current semester"
                     onClick={() => {
                       setDrawer(false)
@@ -313,11 +402,12 @@ function WorkspaceApp({ data }: { data: Workspace }) {
         <div className="rail-footer">
           <div className="flex items-center gap-1">
             <IconButton icon={Cloud} label="Settings" onClick={() => openDialog('settings')} />
-            <IconButton icon={Settings2} label="Grade scale settings" onClick={() => openDialog('scale')} />
+            <IconButton icon={SlidersHorizontal} label="Grade scale settings" onClick={() => openDialog('scale')} />
           </div>
           {!isMobile && (
             <IconButton
-              icon={collapsed ? PanelLeftOpen : PanelLeftClose}
+              icon={SidebarSimple}
+              weight={collapsed ? 'fill' : 'regular'}
               label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
               onClick={() => setCollapsed(prev => !prev)}
             />
@@ -327,8 +417,19 @@ function WorkspaceApp({ data }: { data: Workspace }) {
     )
   }
 
-  const breadcrumbParent = current === 'course' ? (semester?.name ?? 'Courses') : 'ZikRead'
-  const breadcrumbCurrent = current === 'course' && course ? course.code : (activeNav?.label ?? 'Overview')
+  const activeStudyMeta = studyTabs.find(t => t.id === studyTab) ?? studyTabs[0]
+  const breadcrumbParent =
+    current === 'course'
+      ? (semester?.name ?? 'Courses')
+      : current === 'study'
+        ? 'Study'
+        : 'ZikRead'
+  const breadcrumbCurrent =
+    current === 'course' && course
+      ? course.code
+      : current === 'study'
+        ? activeStudyMeta.label
+        : (activeNav?.label ?? 'Home')
 
   return (
     <>
@@ -338,11 +439,21 @@ function WorkspaceApp({ data }: { data: Workspace }) {
         mobileDrawerOpen={drawer}
         onMobileDrawerChange={setDrawer}
         mobileDrawerContent={renderNavContent(false, true)}
+        focusOpen={focusOpen}
+        onFocusOpenChange={setFocusOpen}
+        focusPanelContent={
+          <FocusTimerPanel
+            courses={data.courses}
+            sessions={data.sessions}
+            compact
+            onClose={() => setFocusOpen(false)}
+          />
+        }
         breadcrumbParent={breadcrumbParent}
         breadcrumbCurrent={breadcrumbCurrent}
         canGoBack={current !== 'overview'}
         onBack={() => go('overview')}
-        miniTimer={<MiniTimer />}
+        miniTimer={<MiniTimer panelOpen={focusOpen} onOpenPanel={() => setFocusOpen(prev => !prev)} />}
         online={online}
         onOpenSearch={() => setDialog('search')}
         activeMobileTab={activeMobileTab}
@@ -361,8 +472,78 @@ function WorkspaceApp({ data }: { data: Workspace }) {
             onExample={!data.years.length ? () => setDialog('example') : undefined}
             onSimulator={() => go('simulator')}
             onAssignments={() => go('assignments')}
-            onTimer={() => go('focus')}
+            onTimer={() => setFocusOpen(true)}
           />
+        ) : current === 'study' ? (
+          <div className="study-hub">
+            {!readerOpen && (
+              <div
+                className="study-switcher-sticky"
+                role="tablist"
+                aria-label="Study workspace sections"
+                style={{ '--tab-index': Math.max(0, studyTabs.findIndex(t => t.id === studyTab)) } as CSSProperties}
+              >
+                <span className="study-switcher-slider" aria-hidden="true" />
+                {studyTabs.map(tab => {
+                  const active = studyTab === tab.id
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      className="study-switcher-tab"
+                      onClick={() => switchStudyTab(tab.id)}
+                    >
+                      <tab.icon size={16} weight={active ? 'fill' : 'regular'} aria-hidden="true" />
+                      <span>{tab.label}</span>
+                    </button>
+                  )
+                })}
+              </div>
+            )}
+
+            <Suspense fallback={<p className="quiet" role="status">Loading…</p>}>
+              {studyTab === 'notebooks' && (
+                <DocumentLibrary
+                  key={`notebook-${deepLinkDoc?.nonce ?? 0}`}
+                  docKind="notebook"
+                  courses={courses}
+                  allCourses={data.courses}
+                  initialDocId={deepLinkDoc?.id}
+                  initialPage={deepLinkDoc?.page}
+                  onReaderOpenChange={setReaderOpen}
+                />
+              )}
+              {studyTab === 'exercises' && (
+                <DocumentLibrary
+                  key={`exercise-${deepLinkDoc?.nonce ?? 0}`}
+                  docKind="exercise"
+                  courses={courses}
+                  allCourses={data.courses}
+                  initialDocId={deepLinkDoc?.id}
+                  initialPage={deepLinkDoc?.page}
+                  onReaderOpenChange={setReaderOpen}
+                />
+              )}
+              {studyTab === 'srs' && (
+                <DeckLibrary
+                  key={`srs-${deepLinkDeck?.nonce ?? 0}`}
+                  data={data}
+                  initialCourse={course?.id ?? courses[0]?.id}
+                  initialDeckId={deepLinkDeck?.id}
+                />
+              )}
+              {studyTab === 'memorize' && (
+                <MemorizeLibrary
+                  key={`memorize-${deepLinkPassage?.nonce ?? 0}`}
+                  data={data}
+                  initialCourse={course?.id ?? courses[0]?.id}
+                  initialPassageId={deepLinkPassage?.id}
+                />
+              )}
+            </Suspense>
+          </div>
         ) : (
           <>
             <div className="page-header">
@@ -387,11 +568,14 @@ function WorkspaceApp({ data }: { data: Workspace }) {
               </div>
               {current === 'course' && course && (
                 <div className="inline-actions">
+                  <Button variant="secondary" size="sm" onClick={() => setDialog('scale')}>
+                    Edit Grade Scale
+                  </Button>
                   <Button variant="secondary" size="sm" onClick={() => setDialog('editCourse')}>
                     Edit course
                   </Button>
                   <IconButton
-                    icon={Trash2}
+                    icon={Trash}
                     label="Delete course"
                     onClick={() => setRemove({ kind: 'course', id: course.id, name: course.name })}
                   />
@@ -408,7 +592,16 @@ function WorkspaceApp({ data }: { data: Workspace }) {
               />
             )}
             {current === 'simulator' && (
-              <Simulator key={semester?.id} courses={courses} rows={assessments} bands={data.bands} />
+              <Simulator
+                key={semester?.id}
+                semesterId={semester?.id}
+                yearId={year?.id}
+                courses={courses}
+                rows={assessments}
+                bands={data.bands}
+                onOpenScale={() => setDialog('scale')}
+                onEnsureContext={next => setContext(prev => ({ ...prev, ...next }))}
+              />
             )}
             {current === 'timetable' && (
               <Timetable
@@ -418,14 +611,13 @@ function WorkspaceApp({ data }: { data: Workspace }) {
               />
             )}
             {current === 'assignments' && (
-              <Assignments key={semester?.id} courses={courses} assignments={assignments} />
+              <Assignments
+                key={semester?.id}
+                courses={courses}
+                assignments={assignments}
+                onOpenResource={openLinkedResource}
+              />
             )}
-            <Suspense fallback={<p className="quiet" role="status">Loading…</p>}>
-              {current === 'notebooks' && <DocumentLibrary key="notebook" docKind="notebook" />}
-              {current === 'exercises' && <DocumentLibrary key="exercise" docKind="exercise" />}
-              {current === 'srs' && <DeckLibrary data={data} initialCourse={course?.id ?? courses[0]?.id} />}
-              {current === 'memorize' && <MemorizeLibrary data={data} initialCourse={course?.id ?? courses[0]?.id} />}
-            </Suspense>
             {current === 'focus' && <Pomodoro courses={data.courses} sessions={data.sessions} />}
           </>
         )}
@@ -610,13 +802,14 @@ function CourseModal({ semesterId, course, bands, saved, close }: {
 }
 
 function SearchModal({ data, close, openCourse, go, openAssignment }: {
-  data: Workspace; close: () => void; openCourse: (row: Course) => void; go: (view: View) => void; openAssignment: (id: string) => void
+  data: Workspace; close: () => void; openCourse: (row: Course) => void; go: (view: View, tab?: StudyTab) => void; openAssignment: (id: string) => void
 }) {
   const [query, setQuery] = useState('')
   const items = [
     ...navigation.map(item => ({ id: item.id, label: item.label, detail: 'View', icon: item.icon, open: () => go(item.id) })),
+    ...studyTabs.map(tab => ({ id: `study-${tab.id}`, label: tab.label, detail: 'Study', icon: tab.icon, open: () => go('study', tab.id) })),
     ...data.courses.map(row => ({ id: row.id, label: `${row.code} · ${row.name}`, detail: 'Course', icon: GraduationCap, open: () => openCourse(row) })),
-    ...data.assignments.map(row => ({ id: row.id, label: row.name, detail: 'Task', icon: ClipboardList, open: () => openAssignment(row.id) })),
+    ...data.assignments.map(row => ({ id: row.id, label: row.name, detail: 'Task', icon: CheckSquare, open: () => openAssignment(row.id) })),
   ].filter(item => item.label.toLowerCase().includes(query.trim().toLowerCase())).slice(0, 15)
 
   function open(item: typeof items[number]) {
@@ -636,7 +829,7 @@ function SearchModal({ data, close, openCourse, go, openAssignment }: {
       <div className="search-results">
         {items.map(item => (
           <button type="button" key={item.id} onClick={() => open(item)}>
-            <item.icon size={16} strokeWidth={1.5} aria-hidden="true" />
+            <item.icon size={16} weight="regular" aria-hidden="true" />
             <span>{item.label}</span>
             <small>{item.detail}</small>
           </button>

@@ -1,29 +1,46 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { Archive, Download, Layers3, Plus, Settings2, Undo2, Upload } from 'lucide-react'
+import {
+  Archive,
+  ArrowUUpLeft,
+  CaretDown,
+  CaretRight,
+  DownloadSimple,
+  EyeSlash,
+  Flag,
+  Gear,
+  PencilSimple,
+  Plus,
+  Prohibit,
+  Stack,
+  UploadSimple,
+} from '@phosphor-icons/react'
 import { Rating, State, type Grade } from 'ts-fsrs'
-import { Empty, Field, Modal, Notice, SaveForm, Select, formText, requiredText } from '@/components/shared'
+import { Empty, Field, IconButton, Modal, Notice, SaveForm, Select, formText, requiredText } from '@/components/shared'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { db, newId, type Workspace } from '@/db/dexie'
 import { removeBinary, saveBinary } from '@/storage/opfs'
-import { renderCloze } from './cards'
+import { parseCloze, renderCloze } from './cards'
 import { imageTypes, MaskEditor, RecallImage } from './image'
 import type { CardKind, Deck, Mask, RecallCard, RecallEvent, RecallNote } from './model'
 import {
   activeReviews,
   dayStart,
   deckPath,
+  DEFAULT_LEARN_AHEAD_MINUTES,
   defaultSettings,
   dueQueue,
   intervalText,
+  isLearningState,
   nextDay,
   parseSteps,
+  queueCounts,
   ratings,
   schedulerFor,
   stateNames,
 } from './scheduler'
-import { addNotes, historyFor, manageCard, reviewCard, saveDeck, undoReview } from './store'
+import { addNotes, flagCard, historyFor, manageCard, reviewCard, saveDeck, undoReview } from './store'
 import './recall.css'
 
 const kinds: Record<CardKind, string> = {
@@ -32,9 +49,25 @@ const kinds: Record<CardKind, string> = {
   cloze: 'Cloze Deletion',
   occlusion: 'Image Occlusion',
 }
+
+const flagColors = ['', '#B4432F', '#B58A2E', '#3D6B59', '#2563EB'] as const
+const flagNames = ['No flag', 'Red flag', 'Amber flag', 'Green flag', 'Blue flag'] as const
+
 const dueDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 const shortDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' })
 const percent = new Intl.NumberFormat(undefined, { style: 'percent', maximumFractionDigits: 0 })
+
+/** Wraps the current selection in a textarea with {{cN::selected}} and returns the updated text + caret range. */
+export function wrapClozeSelection(text: string, start: number, end: number) {
+  const existing = parseCloze(text)
+  const nextIndex = existing.reduce((max, item) => Math.max(max, item.number), 0) + 1
+  const selected = text.slice(start, end) || 'answer'
+  const wrapped = `{{c${nextIndex}::${selected}}}`
+  const nextText = text.slice(0, start) + wrapped + text.slice(end)
+  const caretStart = start + `{{c${nextIndex}::`.length
+  const caretEnd = caretStart + selected.length
+  return { nextText, caretStart, caretEnd }
+}
 
 export function DeckFields({
   data,
@@ -58,7 +91,7 @@ export function DeckFields({
   const [course, setCourse] = useState(deck?.courseId ?? initialCourse ?? data.courses[0]?.id ?? '')
   const settings = deck?.settings ?? defaultSettings
   return (
-    <Modal title={title} description="Set daily queue limits and lapse steps." close={close}>
+    <Modal title={title} description="Set daily queue limits, learning steps, and learn-ahead window." close={close}>
       <SaveForm
         close={close}
         onSave={form =>
@@ -72,6 +105,7 @@ export function DeckFields({
               reviewLimit: Number(form.get('reviewLimit')),
               learningSteps: parseSteps(formText(form, 'learning')),
               relearningSteps: parseSteps(formText(form, 'relearning')),
+              learnAheadMinutes: Number(form.get('learnAhead')),
               leechThreshold: Number(form.get('leech')),
               burySiblings: form.has('siblings'),
             },
@@ -120,10 +154,20 @@ export function DeckFields({
           <Field label="Relearning steps">
             <Input name="relearning" defaultValue={settings.relearningSteps.join(' ')} placeholder="10m" />
           </Field>
+          <Field label="Learn-ahead limit (min)">
+            <Input
+              type="number"
+              name="learnAhead"
+              min={0}
+              max={180}
+              required
+              defaultValue={settings.learnAheadMinutes ?? DEFAULT_LEARN_AHEAD_MINUTES}
+            />
+          </Field>
+          <Field label="Leech threshold (0 disables)">
+            <Input type="number" name="leech" min={0} max={9999} required defaultValue={settings.leechThreshold} />
+          </Field>
         </div>
-        <Field label="Leech threshold (0 disables)">
-          <Input type="number" name="leech" min={0} max={9999} required defaultValue={settings.leechThreshold} />
-        </Field>
         <label className="recall-check">
           <input type="checkbox" name="siblings" defaultChecked={settings.burySiblings} /> Bury sibling cards until tomorrow
         </label>
@@ -134,8 +178,24 @@ export function DeckFields({
 
 function NoteForm({ deck, close }: { deck: Deck; close: () => void }) {
   const [kind, setKind] = useState<CardKind>('basic')
+  const [front, setFront] = useState('')
   const [file, setFile] = useState<File>()
   const [masks, setMasks] = useState<Mask[]>([])
+  const frontRef = useRef<HTMLTextAreaElement>(null)
+
+  function handleClozeWrap() {
+    const el = frontRef.current
+    const start = el?.selectionStart ?? front.length
+    const end = el?.selectionEnd ?? front.length
+    const { nextText, caretStart, caretEnd } = wrapClozeSelection(front, start, end)
+    setKind('cloze')
+    setFront(nextText)
+    requestAnimationFrame(() => {
+      el?.focus()
+      el?.setSelectionRange(caretStart, caretEnd)
+    })
+  }
+
   return (
     <Modal title="Add card" description="A note can generate sibling cards." close={close} wide>
       <SaveForm
@@ -143,14 +203,14 @@ function NoteForm({ deck, close }: { deck: Deck; close: () => void }) {
         action="Add card"
         onSave={async form => {
           const title = requiredText(form, 'title', 'a card title')
-          const front = formText(form, 'front')
+          const frontText = front.trim()
           const back = formText(form, 'back')
           let key: string | undefined
           try {
             const note = {
               kind,
               title,
-              front,
+              front: frontText,
               back,
               image: undefined as RecallNote['image'],
               masks: kind === 'occlusion' ? masks : undefined,
@@ -186,15 +246,33 @@ function NoteForm({ deck, close }: { deck: Deck; close: () => void }) {
             </Select>
           </Field>
         </div>
-        <Field label={kind === 'cloze' ? 'Cloze text' : 'Prompt'}>
+
+        <div className="field">
+          <div className="flex items-center justify-between gap-2">
+            <label htmlFor="note-front-input">{kind === 'cloze' ? 'Cloze text' : 'Prompt'}</label>
+            <Button
+              type="button"
+              variant="secondary"
+              size="xs"
+              title="Wrap selected text in a Cloze deletion"
+              onClick={handleClozeWrap}
+            >
+              […] Cloze Wrap
+            </Button>
+          </div>
           <textarea
+            id="note-front-input"
+            ref={frontRef}
             rows={3}
             name="front"
+            value={front}
+            onChange={e => setFront(e.target.value)}
             maxLength={15_000}
             required={kind !== 'occlusion'}
             placeholder={kind === 'cloze' ? '{{c1::answer::hint}}' : undefined}
           />
-        </Field>
+        </div>
+
         <Field label={kind === 'cloze' ? 'Extra answer notes' : 'Answer'}>
           <textarea rows={3} name="back" maxLength={15_000} required={kind === 'reversed'} />
         </Field>
@@ -221,6 +299,64 @@ function NoteForm({ deck, close }: { deck: Deck; close: () => void }) {
             <MaskEditor key={file?.name} file={file} masks={masks} setMasks={setMasks} />
           </>
         )}
+      </SaveForm>
+    </Modal>
+  )
+}
+
+function EditNoteModal({ note, close }: { note: RecallNote; close: () => void }) {
+  const [front, setFront] = useState(note.front)
+  const frontRef = useRef<HTMLTextAreaElement>(null)
+
+  function handleClozeWrap() {
+    const el = frontRef.current
+    const start = el?.selectionStart ?? front.length
+    const end = el?.selectionEnd ?? front.length
+    const { nextText, caretStart, caretEnd } = wrapClozeSelection(front, start, end)
+    setFront(nextText)
+    requestAnimationFrame(() => {
+      el?.focus()
+      el?.setSelectionRange(caretStart, caretEnd)
+    })
+  }
+
+  return (
+    <Modal title="Edit card" description="Update this card’s title, prompt, or answer." close={close} wide>
+      <SaveForm
+        close={close}
+        onSave={async form => {
+          await db.srs_notes.update(note.id, {
+            title: requiredText(form, 'title', 'a card title'),
+            front: front.trim(),
+            back: formText(form, 'back'),
+          })
+        }}
+      >
+        <Field label="Card title">
+          <Input name="title" required maxLength={120} defaultValue={note.title} />
+        </Field>
+        <div className="field">
+          <div className="flex items-center justify-between gap-2">
+            <label htmlFor="edit-note-front">{note.kind === 'cloze' ? 'Cloze text' : 'Prompt'}</label>
+            {note.kind === 'cloze' && (
+              <Button type="button" variant="secondary" size="xs" onClick={handleClozeWrap}>
+                […] Cloze Wrap
+              </Button>
+            )}
+          </div>
+          <textarea
+            id="edit-note-front"
+            ref={frontRef}
+            name="front"
+            rows={3}
+            maxLength={15_000}
+            value={front}
+            onChange={e => setFront(e.target.value)}
+          />
+        </div>
+        <Field label={note.kind === 'cloze' ? 'Extra answer notes' : 'Answer'}>
+          <textarea name="back" rows={4} maxLength={15_000} defaultValue={note.back} />
+        </Field>
       </SaveForm>
     </Modal>
   )
@@ -290,8 +426,10 @@ function ReviewCard({
   note,
   deck,
   rootId,
-  queueIndex,
-  queueTotal,
+  counts,
+  canUndo,
+  onUndo,
+  onEdit,
   onComplete,
   onError,
 }: {
@@ -299,8 +437,10 @@ function ReviewCard({
   note: RecallNote
   deck: Deck
   rootId: string
-  queueIndex: number
-  queueTotal: number
+  counts: { newCount: number; learnCount: number; dueCount: number }
+  canUndo: boolean
+  onUndo: () => void
+  onEdit: (note: RecallNote) => void
   onComplete: (message: string) => void
   onError: (message: string) => void
 }) {
@@ -317,6 +457,15 @@ function ReviewCard({
       : reversed
         ? note.back
         : note.front
+
+  const activeBucket =
+    card.schedule.state === State.New
+      ? 'new'
+      : isLearningState(card.schedule.state)
+        ? 'learn'
+        : 'due'
+
+  const currentFlag = card.flag ?? 0
 
   async function perform(action: () => Promise<void>) {
     if (pending.current) return
@@ -386,91 +535,166 @@ function ReviewCard({
 
   return (
     <article className="recall-focus-wrap" aria-label="Current review card">
-      <div className="recall-review-top">
-        <span>
-          {kinds[note.kind]} · {stateNames[card.schedule.state]}
-        </span>
-        <span className="font-mono-num">
-          {queueIndex} / {queueTotal}
-        </span>
+      {/* Authentic Anki Review Top Bar: 3-color live queue counts + Undo/Edit/Bury/Suspend/Flag */}
+      <div className="recall-review-topbar">
+        <div className="anki-counts" aria-label="Live queue counts">
+          <span
+            className="anki-count anki-count-new"
+            data-active={activeBucket === 'new' ? 'true' : undefined}
+            title="New cards"
+          >
+            {counts.newCount}
+          </span>
+          <span className="text-ink-faint" aria-hidden="true">+</span>
+          <span
+            className="anki-count anki-count-learn"
+            data-active={activeBucket === 'learn' ? 'true' : undefined}
+            title="Learning cards"
+          >
+            {counts.learnCount}
+          </span>
+          <span className="text-ink-faint" aria-hidden="true">+</span>
+          <span
+            className="anki-count anki-count-due"
+            data-active={activeBucket === 'due' ? 'true' : undefined}
+            title="Due review cards"
+          >
+            {counts.dueCount}
+          </span>
+        </div>
+
+        <div className="recall-review-tools">
+          <Button type="button" variant="ghost" size="xs" disabled={!canUndo || busy} onClick={onUndo} title="Undo review (Ctrl+Z)">
+            <ArrowUUpLeft size={14} weight="regular" aria-hidden="true" />
+            <span className="hidden sm:inline">Undo</span>
+          </Button>
+          <Button type="button" variant="ghost" size="xs" disabled={busy} onClick={() => onEdit(note)} title="Edit card">
+            <PencilSimple size={14} weight="regular" aria-hidden="true" />
+            <span className="hidden sm:inline">Edit</span>
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            disabled={busy}
+            title="Bury card until tomorrow"
+            onClick={() =>
+              void perform(async () => {
+                await manageCard(card, 'bury')
+                onComplete('Card buried until tomorrow.')
+              })
+            }
+          >
+            <EyeSlash size={14} weight="regular" aria-hidden="true" />
+            <span className="hidden sm:inline">Bury</span>
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            disabled={busy}
+            title="Suspend card"
+            onClick={() =>
+              void perform(async () => {
+                await manageCard(card, 'suspend')
+                onComplete('Card suspended.')
+              })
+            }
+          >
+            <Prohibit size={14} weight="regular" aria-hidden="true" />
+            <span className="hidden sm:inline">Suspend</span>
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            disabled={busy}
+            aria-label={`Flag card (${flagNames[currentFlag]})`}
+            title={flagNames[currentFlag]}
+            onClick={() =>
+              void perform(async () => {
+                const nextFlag = (currentFlag + 1) % 5
+                await flagCard(card, nextFlag)
+                onComplete(nextFlag ? `${flagNames[nextFlag]} set.` : 'Flag cleared.')
+              })
+            }
+          >
+            <Flag
+              size={14}
+              weight={currentFlag > 0 ? 'fill' : 'regular'}
+              style={currentFlag > 0 ? { color: flagColors[currentFlag] } : undefined}
+              aria-hidden="true"
+            />
+            <span className="hidden sm:inline">Flag</span>
+          </Button>
+        </div>
       </div>
 
-      <h2 className="recall-review-title">{note.title}</h2>
-      {question && <div className="recall-prompt">{question}</div>}
-      {note.image && (
-        <RecallImage
-          image={note.image}
-          mask={note.kind === 'occlusion' && !answer ? note.masks?.[card.variant] : undefined}
-        />
-      )}
+      {/* Centered Card Surface */}
+      <div className="anki-card-surface">
+        <div className="recall-review-meta">
+          <span>{kinds[note.kind]} · {stateNames[card.schedule.state]}</span>
+          {currentFlag > 0 && (
+            <span className="inline-flex items-center gap-1 text-xs" style={{ color: flagColors[currentFlag] }}>
+              <Flag size={12} weight="fill" aria-hidden="true" />
+              {flagNames[currentFlag]}
+            </span>
+          )}
+        </div>
 
+        <h2 className="recall-review-title">{note.title}</h2>
+        {question && <div className="recall-prompt">{question}</div>}
+        {note.image && (
+          <RecallImage
+            image={note.image}
+            mask={note.kind === 'occlusion' && !answer ? note.masks?.[card.variant] : undefined}
+          />
+        )}
+
+        {answer && (reversed ? note.front : note.back) && (
+          <div className="recall-answer">{reversed ? note.front : note.back}</div>
+        )}
+      </div>
+
+      {/* Bottom Reveal / 4-Button Rating Bar */}
       {!answer ? (
-        <div className="pt-4">
-          <Button ref={show} type="button" variant="secondary" size="md" onClick={() => void reveal()} disabled={busy}>
-            Show answer <kbd className="ml-1">Space</kbd>
+        <div className="pt-2">
+          <Button
+            ref={show}
+            type="button"
+            variant="primary"
+            size="lg"
+            className="w-full"
+            onClick={() => void reveal()}
+            disabled={busy}
+          >
+            Show answer <kbd className="ml-1.5 border-canvas/30 bg-transparent text-canvas/90">Space</kbd>
           </Button>
         </div>
       ) : (
-        <>
-          {(reversed ? note.front : note.back) && (
-            <div className="recall-answer">{reversed ? note.front : note.back}</div>
-          )}
-
-          <div className="recall-ratings-row" role="group" aria-label="Rate your recall">
-            {ratings.map(({ grade, label }) => {
-              const candidate = answer.candidates.find(item => item.grade === grade)!
-              return (
-                <button
-                  type="button"
-                  key={grade}
-                  className="recall-rate-btn"
-                  data-grade={grade}
-                  disabled={busy}
-                  onClick={() => void rate(grade)}
-                  title={dueDate.format(candidate.dueAt)}
-                >
-                  <span>
-                    <kbd className="mr-1">{grade}</kbd>
-                    {label}
-                  </span>
-                  <small>{intervalText(candidate.dueAt - answer.revealedAt)}</small>
-                </button>
-              )
-            })}
-          </div>
-        </>
+        <div className="recall-ratings-row" role="group" aria-label="Rate your recall">
+          {ratings.map(({ grade, label }) => {
+            const candidate = answer.candidates.find(item => item.grade === grade)!
+            return (
+              <button
+                type="button"
+                key={grade}
+                className="recall-rate-btn"
+                data-grade={grade}
+                disabled={busy}
+                onClick={() => void rate(grade)}
+                title={dueDate.format(candidate.dueAt)}
+              >
+                <span className="recall-rate-label">
+                  <kbd className="mr-1">{grade}</kbd>{' '}
+                  {label}
+                </span>
+                <small className="recall-rate-interval">{intervalText(candidate.dueAt - answer.revealedAt)}</small>
+              </button>
+            )
+          })}
+        </div>
       )}
-
-      <div className="recall-actions pt-2">
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          disabled={busy}
-          onClick={() =>
-            void perform(async () => {
-              await manageCard(card, 'bury')
-              onComplete('Card buried until tomorrow.')
-            })
-          }
-        >
-          Bury card
-        </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          disabled={busy}
-          onClick={() =>
-            void perform(async () => {
-              await manageCard(card, 'suspend')
-              onComplete('Card suspended.')
-            })
-          }
-        >
-          Suspend card
-        </Button>
-      </div>
     </article>
   )
 }
@@ -512,11 +736,9 @@ function CardManager({
                 </small>
               </div>
               <div className="recall-actions">
-                {note.kind !== 'reversed' && (
-                  <Button type="button" variant="ghost" size="sm" onClick={() => setEdit(note)}>
-                    Edit answer
-                  </Button>
-                )}
+                <Button type="button" variant="ghost" size="sm" onClick={() => setEdit(note)}>
+                  Edit
+                </Button>
                 <Button
                   type="button"
                   variant="secondary"
@@ -541,22 +763,7 @@ function CardManager({
           )
         })}
       </ul>
-      {edit && (
-        <Modal
-          title="Edit card answer"
-          description="Update the answer shown after you reveal this card."
-          close={() => setEdit(undefined)}
-        >
-          <SaveForm
-            close={() => setEdit(undefined)}
-            onSave={form => db.srs_notes.update(edit.id, { back: formText(form, 'back') })}
-          >
-            <Field label="Answer">
-              <textarea name="back" rows={5} maxLength={15_000} defaultValue={edit.back} />
-            </Field>
-          </SaveForm>
-        </Modal>
-      )}
+      {edit && <EditNoteModal note={edit} close={() => setEdit(undefined)} />}
     </details>
   )
 }
@@ -616,7 +823,7 @@ function Transfer({ deck, notes, close }: { deck: Deck; notes: RecallNote[]; clo
                 }
               }}
             >
-              <Download size={14} strokeWidth={1.5} aria-hidden="true" />
+              <DownloadSimple size={14} weight="regular" aria-hidden="true" />
               {format.toUpperCase()}
             </Button>
           ))}
@@ -627,7 +834,22 @@ function Transfer({ deck, notes, close }: { deck: Deck; notes: RecallNote[]; clo
   )
 }
 
-export function DeckLibrary({ data, initialCourse }: { data: Workspace; initialCourse?: string }) {
+interface DeckTreeNode {
+  deck: Deck
+  depth: number
+  hasChildren: boolean
+  counts: { newCount: number; learnCount: number; dueCount: number }
+}
+
+export function DeckLibrary({
+  data,
+  initialCourse,
+  initialDeckId,
+}: {
+  data: Workspace
+  initialCourse?: string
+  initialDeckId?: string
+}) {
   const snapshot = useLiveQuery(() =>
     db.transaction('r', [db.srs_decks, db.srs_notes, db.srs_cards], async () => {
       const [decks, notes, cards] = await Promise.all([
@@ -638,12 +860,21 @@ export function DeckLibrary({ data, initialCourse }: { data: Workspace; initialC
       return { decks, notes, cards }
     })
   )
-  const [selected, setSelected] = useState(() => new URLSearchParams(location.search).get('deck') ?? '')
+  const [selected, setSelected] = useState(
+    () => initialDeckId || new URLSearchParams(location.search).get('deck') || '',
+  )
   const [dialog, setDialog] = useState<'deck' | 'settings' | 'note' | 'transfer'>()
+  const [optionsDeck, setOptionsDeck] = useState<Deck>()
+  const [editingNote, setEditingNote] = useState<RecallNote>()
+  const [collapsedTree, setCollapsedTree] = useState<Record<string, boolean>>({})
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
   const [now, setNow] = useState(Date.now)
   const undoPending = useRef(false)
+
+  useEffect(() => {
+    if (initialDeckId) setSelected(initialDeckId)
+  }, [initialDeckId])
 
   const deck =
     snapshot?.decks.find(row => row.id === selected) ??
@@ -690,6 +921,7 @@ export function DeckLibrary({ data, initialCourse }: { data: Workspace; initialC
     function keyboard(event: KeyboardEvent) {
       if (
         dialog ||
+        editingNote ||
         event.defaultPrevented ||
         event.repeat ||
         !(event.ctrlKey || event.metaKey) ||
@@ -717,11 +949,47 @@ export function DeckLibrary({ data, initialCourse }: { data: Workspace; initialC
     history.replaceState(null, '', url)
   }
 
+  // Build hierarchical Anki Deck Tree with exact 3-color counts
+  const deckTree = useMemo<DeckTreeNode[]>(() => {
+    if (!snapshot || !dailyEvents) return []
+    const { decks, cards } = snapshot
+    const childrenByParent = new Map<string | null, Deck[]>()
+    for (const row of decks) {
+      const parentKey = row.parentId && decks.some(d => d.id === row.parentId) ? row.parentId : null
+      const list = childrenByParent.get(parentKey) ?? []
+      list.push(row)
+      childrenByParent.set(parentKey, list)
+    }
+    for (const list of childrenByParent.values()) {
+      list.sort((a, b) => a.name.localeCompare(b.name))
+    }
+
+    const result: DeckTreeNode[] = []
+    function walk(parentId: string | null, depth: number) {
+      for (const item of childrenByParent.get(parentId) ?? []) {
+        const kids = childrenByParent.get(item.id) ?? []
+        const q = dueQueue(decks, cards, dailyEvents!, now, item.id)
+        result.push({
+          deck: item,
+          depth,
+          hasChildren: kids.length > 0,
+          counts: queueCounts(q),
+        })
+        if (kids.length > 0 && !collapsedTree[item.id]) {
+          walk(item.id, depth + 1)
+        }
+      }
+    }
+    walk(null, 0)
+    return result
+  }, [snapshot, dailyEvents, now, collapsedTree])
+
   if (!snapshot) return <p className="quiet" role="status">Loading decks…</p>
   const { decks, notes, cards } = snapshot
   const selectedNotes = notes.filter(note => note.deckId === deck?.id)
   const subtreeCards = cards.filter(card => deckIds.includes(card.deckId))
   const queue = deck && dailyEvents ? dueQueue(decks, cards, dailyEvents, now, deck.id) : []
+  const liveCounts = queueCounts(queue)
   const current = queue[0]
   const note = notes.find(row => row.id === current?.noteId)
   const cardDeck = decks.find(row => row.id === current?.deckId)
@@ -754,21 +1022,111 @@ export function DeckLibrary({ data, initialCourse }: { data: Workspace; initialC
           {deck && (
             <>
               <Button type="button" variant="secondary" size="sm" onClick={() => setDialog('note')}>
-                <Plus size={14} strokeWidth={1.5} aria-hidden="true" /> Add card
+                <Plus size={14} weight="regular" aria-hidden="true" /> Add card
               </Button>
               <Button type="button" variant="ghost" size="sm" onClick={() => setDialog('transfer')}>
-                <Upload size={14} strokeWidth={1.5} aria-hidden="true" /> Import / Export
+                <UploadSimple size={14} weight="regular" aria-hidden="true" /> Import / Export
               </Button>
-              <Button type="button" variant="ghost" size="sm" onClick={() => setDialog('settings')}>
-                <Settings2 size={14} strokeWidth={1.5} aria-hidden="true" /> Settings
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setOptionsDeck(deck)
+                  setDialog('settings')
+                }}
+              >
+                <Gear size={14} weight="regular" aria-hidden="true" /> Options
               </Button>
             </>
           )}
           <Button type="button" variant="primary" size="sm" onClick={() => setDialog('deck')} disabled={!data.courses.length}>
-            <Plus size={14} strokeWidth={1.5} aria-hidden="true" /> New deck
+            <Plus size={14} weight="regular" aria-hidden="true" /> New deck
           </Button>
         </div>
       </div>
+
+      {/* Authentic Anki Deck Tree with exact 3-color counts (New Blue · Learn Red · Due Green) + Gear */}
+      {deckTree.length > 0 && (
+        <section className="anki-deck-tree" aria-label="Deck tree">
+          <div className="anki-deck-tree-head">
+            <span>Deck</span>
+            <div className="anki-tree-cols">
+              <span className="anki-count-new">New</span>
+              <span className="anki-count-learn">Learn</span>
+              <span className="anki-count-due">Due</span>
+              <span className="sr-only">Options</span>
+            </div>
+          </div>
+          <ul className="anki-deck-tree-list">
+            {deckTree.map(node => {
+              const isSelected = node.deck.id === deck?.id
+              const course = data.courses.find(c => c.id === node.deck.courseId)
+              return (
+                <li
+                  key={node.deck.id}
+                  className="anki-deck-row"
+                  data-selected={isSelected ? 'true' : undefined}
+                >
+                  <div
+                    className="anki-deck-name-wrap"
+                    style={{ paddingLeft: `${node.depth * 1.15}rem` }}
+                  >
+                    {node.hasChildren ? (
+                      <button
+                        type="button"
+                        className="anki-tree-toggle"
+                        aria-label={collapsedTree[node.deck.id] ? `Expand ${node.deck.name}` : `Collapse ${node.deck.name}`}
+                        onClick={() =>
+                          setCollapsedTree(prev => ({ ...prev, [node.deck.id]: !prev[node.deck.id] }))
+                        }
+                      >
+                        {collapsedTree[node.deck.id] ? (
+                          <CaretRight size={13} weight="regular" aria-hidden="true" />
+                        ) : (
+                          <CaretDown size={13} weight="regular" aria-hidden="true" />
+                        )}
+                      </button>
+                    ) : (
+                      <span className="anki-tree-spacer" aria-hidden="true" />
+                    )}
+                    <button
+                      type="button"
+                      className="anki-deck-select-btn"
+                      onClick={() => select(node.deck.id)}
+                    >
+                      <span className="truncate font-medium text-ink">{node.deck.name}</span>
+                      {course && (
+                        <small className="font-mono-num text-ink-faint shrink-0">{course.code}</small>
+                      )}
+                    </button>
+                  </div>
+
+                  <div className="anki-tree-cols">
+                    <span className="anki-count anki-count-new" data-zero={node.counts.newCount === 0 ? 'true' : undefined}>
+                      {node.counts.newCount}
+                    </span>
+                    <span className="anki-count anki-count-learn" data-zero={node.counts.learnCount === 0 ? 'true' : undefined}>
+                      {node.counts.learnCount}
+                    </span>
+                    <span className="anki-count anki-count-due" data-zero={node.counts.dueCount === 0 ? 'true' : undefined}>
+                      {node.counts.dueCount}
+                    </span>
+                    <IconButton
+                      icon={Gear}
+                      label={`Deck options for ${node.deck.name}`}
+                      onClick={() => {
+                        setOptionsDeck(node.deck)
+                        setDialog('settings')
+                      }}
+                    />
+                  </div>
+                </li>
+              )
+            })}
+          </ul>
+        </section>
+      )}
 
       {deck && (
         <div className="recall-progress-line" aria-hidden="true">
@@ -780,7 +1138,7 @@ export function DeckLibrary({ data, initialCourse }: { data: Workspace; initialC
 
       {!deck ? (
         <Empty
-          icon={Layers3}
+          icon={Stack}
           title="No decks yet"
           action={data.courses.length ? 'Create a deck' : undefined}
           onAction={() => setDialog('deck')}
@@ -798,8 +1156,10 @@ export function DeckLibrary({ data, initialCourse }: { data: Workspace; initialC
               note={note}
               deck={cardDeck}
               rootId={deck.id}
-              queueIndex={reviewedToday + 1}
-              queueTotal={totalSession}
+              counts={liveCounts}
+              canUndo={hasReview}
+              onUndo={() => void undo()}
+              onEdit={targetNote => setEditingNote(targetNote)}
               onError={setError}
               onComplete={text => {
                 setMessage(text)
@@ -824,7 +1184,7 @@ export function DeckLibrary({ data, initialCourse }: { data: Workspace; initialC
               {message || `${queue.length} due · ${subtreeCards.length} total`}
             </span>
             <Button type="button" variant="ghost" size="sm" disabled={!hasReview} onClick={() => void undo()}>
-              <Undo2 size={14} strokeWidth={1.5} aria-hidden="true" /> Undo <kbd>Ctrl Z</kbd>
+              <ArrowUUpLeft size={14} weight="regular" aria-hidden="true" /> Undo review <kbd>Ctrl Z</kbd>
             </Button>
           </div>
 
@@ -837,14 +1197,17 @@ export function DeckLibrary({ data, initialCourse }: { data: Workspace; initialC
         </>
       )}
 
-      {(dialog === 'deck' || (dialog === 'settings' && deck)) && (
+      {(dialog === 'deck' || (dialog === 'settings' && (optionsDeck ?? deck))) && (
         <DeckFields
           data={data}
           decks={decks}
-          deck={dialog === 'settings' ? deck : undefined}
+          deck={dialog === 'settings' ? (optionsDeck ?? deck) : undefined}
           initialCourse={initialCourse ?? deck?.courseId ?? undefined}
-          title={dialog === 'settings' ? 'Deck settings' : 'New deck'}
-          close={() => setDialog(undefined)}
+          title={dialog === 'settings' ? 'Deck options' : 'New deck'}
+          close={() => {
+            setDialog(undefined)
+            setOptionsDeck(undefined)
+          }}
           save={async next => {
             await saveDeck(next)
             select(next.id)
@@ -852,6 +1215,7 @@ export function DeckLibrary({ data, initialCourse }: { data: Workspace; initialC
         />
       )}
       {dialog === 'note' && deck && <NoteForm deck={deck} close={() => setDialog(undefined)} />}
+      {editingNote && <EditNoteModal note={editingNote} close={() => setEditingNote(undefined)} />}
       {dialog === 'transfer' && deck && (
         <Transfer
           deck={deck}

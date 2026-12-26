@@ -31,8 +31,12 @@ export function outline(annotation: Annotation, aspect: number, last = true): Po
     })
   }
   const height = inkWidth * aspect
+  const defaultSize = annotation.kind === 'highlighter' ? 26 : 6
+  const size = typeof annotation.strokeWidth === 'number' && Number.isFinite(annotation.strokeWidth)
+    ? Math.max(1, Math.min(80, annotation.strokeWidth))
+    : defaultSize
   return getStroke(annotation.points.map(([x, y, pressure]) => [x * inkWidth, y * height, pressure ?? 0.5]), {
-    size: annotation.kind === 'highlighter' ? 26 : 6,
+    size,
     thinning: annotation.kind === 'highlighter' ? 0.25 : 0.7,
     simulatePressure: false,
     last,

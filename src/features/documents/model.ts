@@ -12,6 +12,8 @@ export interface DocumentRecord {
   pdfKey?: string
   status?: ExerciseStatus
   answerScheme?: string
+  courseId?: string
+  folderName?: string
 }
 
 export interface DocumentPage {
@@ -29,6 +31,9 @@ interface AnnotationBase {
   id: string
   docId: string
   page: number
+  color?: string
+  strokeWidth?: number
+  opacity?: number
 }
 
 export type Annotation = AnnotationBase & (

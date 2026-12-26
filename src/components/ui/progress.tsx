@@ -15,7 +15,7 @@ function Progress({
     <ProgressPrimitive.Root
       data-slot="progress"
       className={cn(
-        "relative h-1 w-full overflow-hidden rounded-full bg-hairline",
+        "relative h-1.5 w-full overflow-hidden rounded-full bg-hairline",
         className
       )}
       {...props}
@@ -23,7 +23,7 @@ function Progress({
       <ProgressPrimitive.Indicator
         data-slot="progress-indicator"
         className={cn(
-          "h-full bg-accent transition-[width] duration-200 ease-quiet",
+          "pogo-progress-fill h-full rounded-full transition-[width] duration-300 ease-smooth",
           indicatorClassName
         )}
         style={{ width: `${clamped}%` }}

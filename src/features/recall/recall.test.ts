@@ -6,7 +6,7 @@ import { ZikReadDatabase } from '@/db/dexie'
 import { cardVariants, parseCloze, renderCloze } from './cards'
 import { gradeConcepts, gradeVerbatim, ratingForAccuracy, withinOneEdit } from './grading'
 import type { Deck, NoteContent } from './model'
-import { activeReviews, defaultSettings, dueQueue, nextDay, schedulerFor } from './scheduler'
+import { activeReviews, defaultSettings, dueQueue, nextDay, queueCounts, schedulerFor } from './scheduler'
 import { addNotes, manageCard, reviewCard, saveDeck, undoReview } from './store'
 import { parseDeck, serializeDeck } from './transfer'
 
@@ -105,6 +105,48 @@ describe('FSRS-7', () => {
     expect(await database.srs_cards.get('card/0')).toMatchObject({ schedule: { dueAt: date, state: State.New } })
     expect(await database.memorize_passages.get('passage')).toMatchObject({ text: 'Proof', image: { key: 'local-image' } })
     expect(await database.srs_review_logs.count()).toBe(0)
+  })
+
+  it('keeps Learning/Relearning cards in the live session within the 20-minute learn-ahead window', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(+date)
+    database = new ZikReadDatabase(crypto.randomUUID())
+    const deck: Deck = {
+      id: 'learn-ahead',
+      name: 'Anatomy',
+      courseId: null,
+      parentId: null,
+      settings: { ...defaultSettings, learningSteps: ['1m', '10m'], learnAheadMinutes: 20 },
+    }
+    await saveDeck(deck, database)
+    await addNotes(deck, [
+      { ...basic, title: 'Card A', front: 'Q1', back: 'A1' },
+      { ...basic, title: 'Card B', front: 'Q2', back: 'A2' },
+    ], database)
+
+    const initialCards = await database.srs_cards.toArray()
+    const q1 = dueQueue([deck], initialCards, [], +date, deck.id)
+    expect(q1).toHaveLength(2)
+    expect(queueCounts(q1)).toEqual({ newCount: 2, learnCount: 0, dueCount: 0 })
+
+    // Press Again (1m) on Card A -> Card A enters Learning due at +1m, Card B should come next while Card A stays in queue!
+    const firstCard = q1[0]
+    await reviewCard(firstCard, deck, deck.id, Rating.Again, +date, database)
+    const afterFirst = await database.srs_cards.toArray()
+    const logs1 = await database.srs_review_logs.toArray()
+    const q2 = dueQueue([deck], afterFirst, logs1, +date, deck.id)
+    expect(q2).toHaveLength(2)
+    expect(q2[0].id).not.toBe(firstCard.id)
+    expect(q2[1].id).toBe(firstCard.id)
+    expect(queueCounts(q2)).toEqual({ newCount: 1, learnCount: 1, dueCount: 0 })
+
+    // Press Easy on Card B -> only Card A (Learning +1m) remains, and learn-ahead keeps it active instead of empty!
+    await reviewCard(q2[0], deck, deck.id, Rating.Easy, +date, database)
+    const afterSecond = await database.srs_cards.toArray()
+    const logs2 = await database.srs_review_logs.toArray()
+    const q3 = dueQueue([deck], afterSecond, logs2, +date, deck.id)
+    expect(q3).toHaveLength(1)
+    expect(q3[0].id).toBe(firstCard.id)
+    expect(q3[0].schedule.state).toBe(State.Learning)
   })
 })
 

@@ -31,12 +31,14 @@ function paintInk(canvas: HTMLCanvasElement, annotations: Annotation[]) {
   for (const annotation of annotations) {
     const scale = canvas.width / inkWidth
     if (annotation.kind === 'text') {
-      ctx.fillStyle = inkColor
+      ctx.fillStyle = annotation.color ?? inkColor
+      ctx.globalAlpha = annotation.opacity ?? 1
       ctx.font = 19 * scale + 'px system-ui'
       ctx.textBaseline = 'top'
       annotation.text.split('\n').forEach((line, i) => {
         ctx.fillText(line, annotation.at[0] * canvas.width, annotation.at[1] * canvas.height + i * 24 * scale)
       })
+      ctx.globalAlpha = 1
       continue
     }
     const polygon = outline(annotation, canvas.height / canvas.width)
@@ -46,8 +48,8 @@ function paintInk(canvas: HTMLCanvasElement, annotations: Annotation[]) {
       else ctx.lineTo(x * canvas.width, y * canvas.height)
     })
     ctx.closePath()
-    ctx.fillStyle = annotation.kind === 'highlighter' ? highlightColor : inkColor
-    ctx.globalAlpha = annotation.kind === 'highlighter' ? highlightOpacity : 1
+    ctx.fillStyle = annotation.color ?? (annotation.kind === 'highlighter' ? highlightColor : inkColor)
+    ctx.globalAlpha = annotation.opacity ?? (annotation.kind === 'highlighter' ? highlightOpacity : 1)
     ctx.fill()
     ctx.globalAlpha = 1
   }
